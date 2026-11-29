@@ -16,6 +16,8 @@ Group=hmi_5000
 SupplementaryGroups=tm_oap_app
 ExecStartPre=-+/bin/sh -c 'mkdir -p /var/opt/waze-on-cluster/log && chown hmi_5000:hmi_5000 /var/opt/waze-on-cluster/log'
 ExecStart=/usr/bin/node /var/opt/waze-on-cluster/current/hud_daemon.js
+# 与地图输出服务使用相同的车机调度组。
+Slice=standard.slice
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15

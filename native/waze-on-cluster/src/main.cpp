@@ -283,6 +283,7 @@ int serve(Config cfg)
     const unsigned picture_floor = std::max((unsigned)cfg.num("hud_fps"),
                                             cfg.num("freeze_ms") ? (unsigned)cfg.num("freeze_min_fps") : 0u);
     unsigned fps_cap = 0;
+    unsigned picture_fps = vc.picture_fps;
     vc.freeze.ms = (unsigned)cfg.num("freeze_ms");
     vc.freeze.min_fps = (unsigned)cfg.num("freeze_min_fps");
     vc.freeze.blank_ms = (unsigned)cfg.num("blank_ms");
@@ -392,8 +393,8 @@ int serve(Config cfg)
         bool clean = false;
         if (producer.take(&frame, &id, &same, &part, &clean)) {
             // 只取新收到的完整 CarPlay 帧。同画面的重发也可确认巡航提示仍然有效。
-            if (sample_hud && clean && !part.set() && now >= next_hud_sample_ms &&
-                frame.size() == 1088 * atlas_height(480)) {
+            if (hud_sample_due(sample_hud, picture_fps, now, next_hud_sample_ms) &&
+                clean && !part.set() && frame.size() == 1088 * atlas_height(480)) {
                 const bool wrote = save_hud_sample(frame, oap_gid, (uint64_t)now);
                 if (wrote && hud_sample_log != 1) {
                     log_info("hud sample: publishing %zu-byte frames", frame.size());
@@ -402,7 +403,7 @@ int serve(Config cfg)
                     log_warn("hud sample: failed to publish frame");
                     hud_sample_log = -1;
                 }
-                next_hud_sample_ms = now + 1000;
+                next_hud_sample_ms = now + kHudSampleIntervalMs;
             }
             if (same)
                 feed.repeat(id, now);
@@ -441,7 +442,6 @@ int serve(Config cfg)
         producer.set_live(live, now);
         const bool map_wants_frames = feed.wants_frames();
         producer.set_pictures(map_wants_frames || sample_hud);
-        producer.request_hud_sample(sample_hud && now >= next_hud_sample_ms);
         feed.set_stream(live, producer.frozen(now), producer.picture(now));
         feed.set_picture_coming(producer.picture_pending());
         feed.poll(now);
@@ -458,8 +458,10 @@ int serve(Config cfg)
             else
                 log_info("render: the map back at %u updates a second, pictures as configured", target_fps);
         }
-        producer.set_picture_fps((feed.unseen() || (!map_wants_frames && sample_hud)) ? kUnseenFps
-                                               : picture_rate(vc.picture_fps, fps_cap, target_fps, picture_floor));
+        picture_fps = (feed.unseen() || (!map_wants_frames && sample_hud))
+                          ? kUnseenFps : picture_rate(vc.picture_fps, fps_cap, target_fps, picture_floor);
+        producer.request_hud_sample(hud_sample_due(sample_hud, picture_fps, now, next_hud_sample_ms));
+        producer.set_picture_fps(picture_fps);
         if (fc.vpp_scale)
             producer.set_part(sample_hud ? OutputPart{} : feed.part());
         producer.retry_sources(now);

@@ -49,6 +49,13 @@ namespace woc {
 
 /* Pictures a second while nothing of the map is seen. */
 const unsigned kUnseenFps = 1;
+const int64_t kHudSampleIntervalMs = 1000;
+
+/* 已按每秒一帧出图时直接取样，避免采样时钟跳过略早到达的画面。 */
+inline bool hud_sample_due(bool enabled, unsigned picture_fps, int64_t now_ms, int64_t next_sample_ms)
+{
+    return enabled && (picture_fps == kUnseenFps || now_ms >= next_sample_ms);
+}
 
 class PicturePace {
 public:

@@ -69,6 +69,17 @@ int main()
         ok("off: every frame", simulate(0, phone(30, 10, 0)) == 300);
     }
     {
+        PicturePace pace(kUnseenFps);
+        const int64_t first = 1000;
+        const int64_t deadline = first + kHudSampleIntervalMs;
+        pace.took(first);
+        ok("简洁 HUD 采样：提前 2 ms 出图的帧不会被第二次限频丢弃",
+           pace.due(deadline - 2) && hud_sample_due(true, pace.fps(), deadline - 2, deadline));
+        ok("简洁 HUD 采样：恢复正常出图后仍限频，关闭简洁 HUD 后不采样",
+           !hud_sample_due(true, 15, deadline - 2, deadline) && hud_sample_due(true, 15, deadline, deadline) &&
+               !hud_sample_due(false, kUnseenFps, deadline, deadline));
+    }
+    {
         /* picture_rate: picture_fps, target_fps 30, floor 10 (the HUD's) */
         ok("picture_rate: not held: picture_fps as loaded",
            picture_rate(0, 0, 30, 10) == 0 && picture_rate(30, 0, 30, 10) == 30);
