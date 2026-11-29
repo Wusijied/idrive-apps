@@ -11,7 +11,9 @@
  * again gets it whole, not as the same picture again. Over the FIFO (its
  * reader thread): a skipped frame's late picture comes at its slot, well
  * before the decode thread's 500 ms wait for a packet. picture_fps 0: every
- * frame gets a picture.
+ * frame gets a picture. Unseen (kUnseenFps): a frame decoded within the
+ * second after a picture has none, and gets it at once when the rate goes
+ * back to every frame.
  *
  * Linux only: the producer's pipes are pipe2's. */
 #include <arpa/inet.h>
@@ -125,7 +127,7 @@ struct Rtp {
     }
     ~Rtp() { close(fd); }
 
-    void send(const char *sps, bool idr, uint8_t content)
+    void send(const char *sps, bool idr, uint8_t content, bool mark_slice = true)
     {
         const std::string au = access_unit(sps, idr, content);
         ts += 3000;
@@ -138,7 +140,7 @@ struct Rtp {
             const bool slice = (au[start] & 0x1f) == 1 || (au[start] & 0x1f) == 5;
             std::string pkt(12, '\0');
             pkt[0] = (char)0x80;
-            pkt[1] = (char)(96 | (slice ? 0x80 : 0));
+            pkt[1] = (char)(96 | (mark_slice && slice ? 0x80 : 0));
             pkt[2] = (char)(seq >> 8);
             pkt[3] = (char)seq;
             seq++;
@@ -305,6 +307,60 @@ static void hud_samples()
     rtp.send(nullptr, false, 10);
     const Picture after = next_picture(p, 2000);
     ok("HUD 采样：完成后恢复原有重复帧快速路径", after.got && after.same && after.bytes == 0);
+
+    p.set_picture_fps(woc::kUnseenFps);
+    rtp.send(nullptr, false, 10);
+    ok("HUD 采样：隐藏地图后的首帧进入限帧节拍", next_picture(p, 2000).got);
+    p.request_hud_sample(true);
+    rtp.send(nullptr, false, 10);
+    ok("HUD 采样：重复帧在限帧窗口内不打包", !next_picture(p, 300).got);
+    const Picture paced = next_picture(p, 2000);
+    ok("HUD 采样：隐藏期间的下一张完整画面仍可用于识别", paced.got && paced.same && paced.clean && paced.bytes == 1088 * 720);
+}
+
+/* Unseen (picture_pace.h kUnseenFps): every frame decoded, a picture a
+ * second; a frame decoded in between has none, and once the map is seen
+ * again (the rate back to every frame) its picture comes at once, not at
+ * the next frame. */
+static void unseen()
+{
+    VideoConfig c = config(0);
+    c.udp_port = free_udp_port();
+    VideoProducer p(c);
+    Rtp rtp(c.udp_port);
+    rtp.send("1088x480", true, 30);
+    ok("unseen: the first frame's picture", next_picture(p, 2000).content == 30);
+    p.set_picture_fps(woc::kUnseenFps);
+    rtp.send(nullptr, false, 31);
+    const Picture first = next_picture(p, 2000);
+    ok("unseen: the first frame after it its picture (the rate starts again)", first.got && first.content == 31);
+    rtp.send(nullptr, false, 32);
+    ok("unseen: the next frame, within the second, none", !next_picture(p, 300).got && decoded(p) == 3);
+    const int64_t seen = now_ms();
+    p.set_picture_fps(0);
+    const Picture now = next_picture(p, 2000);
+    ok("seen again: that frame's picture at once", now.got && now.content == 32 && now.at - seen < 200);
+    ok("seen again: every frame counted once", decoded(p) == 3);
+}
+
+/* Unmarked RTP slices flush on packet idle without waiting for the next frame's timestamp. */
+static void rtp_idle_flush()
+{
+    VideoConfig c = config(0);
+    c.udp_port = free_udp_port();
+    VideoProducer p(c);
+    Rtp rtp(c.udp_port);
+
+    const int64_t t0 = now_ms();
+    rtp.send("1088x480", true, 40, false);
+    const Picture p1 = next_picture(p, 500);
+    ok("rtp idle flush: unmarked IDR delivered without next frame", p1.got && p1.content == 40 && p1.at - t0 < 200);
+
+    const int64_t t1 = now_ms();
+    rtp.send(nullptr, false, 41, false);
+    const Picture p2 = next_picture(p, 500);
+    ok("rtp idle flush: unmarked P-slice delivered without next frame", p2.got && p2.content == 41 && p2.at - t1 < 200);
+    ok("rtp idle flush: each frame counted once", decoded(p) == 2);
 }
 
 int main()
@@ -314,5 +370,7 @@ int main()
     parts();
     over_udp();
     over_fifo();
+    unseen();
+    rtp_idle_flush();
     return failures ? 1 : 0;
 }

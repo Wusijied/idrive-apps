@@ -45,7 +45,8 @@ The Store installs it with the app `robertn_waze_cluster`; it requires
 `cluster-render` and `mgu-deploy` (`component.json`, `"requires"`).
 
 **Install.** The deploy tool runs `patchd.js activate` as root. On a car
-coded `KI_KOMBI_VARIANT` 7 with any carplay build whose edit sites the
+coded `KI_KOMBI_VARIANT` 7, or whose coding cannot be read (planned as 7),
+with any carplay build whose edit sites the
 patcher finds and verifies, it plans the patch in memory and arms
 CarPlay's next start, on trial until it has run healthy on that car (see
 Boot recovery), and never stops, kills or
@@ -57,13 +58,19 @@ CarPlay next starts, which then applies the patch in memory, so no restart
 is needed for it. It then does the same for Android Auto on any aapd build
 it can plan: an earlier release's patch of `/usr/bin/aapd` and `/etc/aapd.conf`
 goes back as they ship, and the patch is armed in aapd's memory. Where the
-sites are not found, the coding is another, or another tool's change is
-found at a site (one that holds neither the shipped bytes nor our edit) or
+sites are not found or not recognised, or another tool's change is found
 beside our own edits, it leaves everything as it is, and the app's Status
-says why; bytes away from the sites do not count. A patch you turned off
-with Remove patch stays off across updates, car software updates and
-restarts, until you press Patch (PATCH.md "Install-time activation", "In
-memory").
+says why; bytes away from the sites do not count. On a car coded
+otherwise it plans nothing, drops a patch planned for another coding and
+puts an earlier release's patch back as it ships. On a cluster coded 9 or
+10 CarPlay and Android Auto show the map themselves, and the app says
+`Built in`; on 0 (no cluster display) or any other coding the map's
+geometry is not known to fit, and it says `Not supported — no cluster
+display` or `Not supported — this cluster`. A car software update that
+replaces CarPlay or aapd leaves them running as they ship until the next
+install or Patch. A patch you turned off with Remove patch stays off across
+updates, car software updates and restarts, until you press Patch
+(PATCH.md "Install-time activation", "In memory").
 
 **Remove.** In the Store, remove the app, then the tool (refused while the
 app is installed). `patchd.js deactivate` turns both patches in memory
@@ -77,8 +84,10 @@ CarPlay and aapd.
 The app's **Patch** and **Remove patch** buttons, for CarPlay and for
 Android Auto, apply and revert the patches through the root patch daemon
 `patchd`. A change takes effect when CarPlay (or aapd) next starts: `patchd`
-restarts it at once only where that cannot restart the head unit (PATCH.md
-"Activation"); otherwise the app shows **Restart head unit**.
+restarts CarPlay at once only where that cannot restart the head unit
+(PATCH.md "Activation"); otherwise, and for Android Auto always (an aapd
+started on its own gets no touch input), the app shows **Restart head
+unit**.
 
 **Never `systemctl stop` or `restart` carplay or aapd**: CarPlay dumps core
 on SIGTERM, which restarts the head unit.
@@ -89,9 +98,12 @@ before CarPlay (or aapd) starts: after one failed start for a patch not yet
 proven on that car, after two for a proven one. CarPlay comes back without
 the map, its Status reads `Removed — head
 unit kept restarting`, and its Patch button applies the patch again
-(PATCH.md "Boot recovery"). Android Auto's patch is removed at the first
-crash of the patched aapd, and aapd is started again after every end, so
-Android Auto comes back without the cluster map; the patch stays off until
+(PATCH.md "Boot recovery"). A start that ended with no shutdown record,
+after which the head unit was off 3 minutes or more, counts as one that
+ended in order; a crash in it, or a quick restart after it, still counts.
+Android Auto's patch is removed at the first crash of the patched aapd,
+and aapd is started again after every end, so Android Auto comes back
+without the cluster map; the patch stays off until
 its Patch button applies it, an update brings a newer patch, or a car
 software update replaces aapd or aapd.conf (then it is tried again, on
 trial).
@@ -114,7 +126,14 @@ cluster stream is live. When the stream ends, stays blank for `blank_ms`
 cluster's own content until the next picture. The render runs from boot and
 decodes whether or not the map is shown, since the phone sends a keyframe
 only when its stream starts: a render that missed the start shows nothing
-until the phone reconnects.
+until the phone reconnects. While cluster-render reports the map's target
+parked, waiting or unavailable (the cluster shows other content in the slot,
+the slot is locked, the HUD gives way to BMW's lists), or its host hides it,
+one picture a second is made and none is sent; the newest goes the moment
+the map is seen again, and is the first one the cluster writes (cluster-
+render's `fresh_ms`) unless the cluster's target cannot wait for it (tiles
+of the map a change uncovers there). With a cluster-render that does not
+take `fresh_ms`, only a map its host hides counts as not seen.
 
 **BMW's turn box.** While the map shows, BMW's CarPlay turn-by-turn box on
 the cluster is hidden (cluster-render README, "Guide hold"). The app's
@@ -133,10 +152,22 @@ settings.
 
 **Inside another app's scene.** An app that shows a scene file on a target
 with `layers` 1 can host the map there (cluster-render PROTOCOL.md
-"Hosting another target"): the map is then drawn only in the rect it
-names, scaled on the head unit to that part of the picture. With
+"Hosting another target"), and so can an app that draws a target with
+layers only, a cluster theme on the panel for example, with no scene file
+(PROTOCOL.md "Hosting from layers", cluster-render releases after 0.8.1): the map
+is then drawn only in the rect it names, scaled on the head unit to that
+part of the picture, under the theme's layers (the map's layer is marked
+as the hosted map, so cluster-render knows it). With
 `hosted_vpp_scale = 1` the GPU does that scaling instead ("Experimental:
-hosted_vpp_scale and always_packed" below).
+hosted_vpp_scale and always_packed" below). The app hiding its layers,
+ending the host or exiting puts the map back on its own slot, and so does
+any host whose place the map cannot be drawn in (its part misses the map,
+or lands smaller than 64x32), a scene's host included. An app that
+shows the map nowhere on one of its pages sends its host with `shown` 0
+and `hide` (PROTOCOL.md "Hosting from layers"): the map is then hidden,
+nothing of it sent, while the app's layers are drawn on that target and
+no other app shows the map; without `hide`, `shown` 0 puts it back on its
+own slot.
 
 ### Settings
 
@@ -145,7 +176,7 @@ install writes anew. Besides it and the command line (the Android Auto
 crop, PATCH.md), the service reads only the app's saved choices
 (`/var/opt/waze-on-cluster/map.state.conf` and the turn-box setting) and
 the opt-in settings in `/var/opt/waze-on-cluster/features.conf`. On the
-cluster the map goes on its map slot, or into a hosting app's scene.
+cluster the map goes on its map slot, or into a hosting app's scene or theme.
 
 `/var/opt/waze-on-cluster/waze-on-cluster.local.conf`, which versions up to
 0.10.9 read, is not read; it stays on the unit for a downgrade, and the log
@@ -249,8 +280,9 @@ and reporting a problem"), or run as root on the unit
 `sh /var/opt/waze-on-cluster/current/collect-logs.sh [-o <folder>]`: it
 writes `woc-logs-<UTC date and time>.tar.gz` into the folder (`/tmp` by
 default) and prints its path. The archive holds both tools' logs, the kept
-journal, patchd's CarPlay and DLT lines (`patchd-logs.json`), the status
-files, the patchers' state and the head unit's restart records.
+journal, patchd's CarPlay and DLT lines and the DLT capture's own log
+(`patchd-logs.json`), the status files, the patchers' state and the head
+unit's restart records.
 `incidents.txt` lists the tools' `INCIDENT` lines (each time the map was
 lost), the boots and the time of the export, oldest first. Every file is
 scrubbed before it goes in: VINs, MAC addresses, IP addresses outside the
@@ -284,13 +316,39 @@ sources are left out.
   The Logs page serves them to a phone on the car's Wi-Fi hotspot, at the
   address it shows, while the page is open and for 15 minutes after a save.
 
+### Processes
+
+Each Node process costs the head unit about 10 MB of RAM, so the tool runs
+as few as it safely can:
+
+| Service | Runs | As |
+|---|---|---|
+| `waze-on-cluster` | the render (C++) | `hmi_5000` |
+| `waze-on-cluster-patchd` | the patches and settings (`patchd.js`) and the DLT capture (`dlt_capture.js`) | root |
+| `waze-on-cluster-recovery` | boot recovery's watcher (`recovery.js`) | root |
+| `waze-on-cluster-journal` | the journal keeper (`journal_keep.js`), from 10 s after boot | dynamic user |
+| `waze-on-cluster-logs`, `-logs-fw` | Save logs, only while the Logs page needs them | dynamic user, root |
+
+The DLT capture runs inside patchd: both run as root, and a failure of the
+capture restarts the capture, not patchd. Boot recovery stays a process of
+its own, so a hang, crash or out-of-memory in any other part can never
+delay or stop it from recording a crash and turning a patch off. The journal
+keeper stays unprivileged, so it never runs as root. A downgrade lays a
+`waze-on-cluster-capture.service` that runs the capture on its own; while
+that unit is installed or runs, it serves the capture and patchd doesn't.
+The capture's own log is in Save logs' `patchd-logs.json` (`capture`).
+
 ### The patches
 
 `patch/carplay_patch.js` and `patch/aapd_patch.js` (Node 8, no
 dependencies) find their edit sites in the build and check them.
 Their edits go into a plan that `preload/wocpatch.c` (`libwocpatch.so`,
-preloaded into carplay or aapd) applies in memory; aapd also reads a copy
-of aapd.conf with the cluster geometry, in `/run`. Neither file on `/` is
+preloaded into carplay or aapd) applies in memory; aapd's reads of
+`/etc/aapd.conf` open a copy of it with the cluster geometry, in `/run`,
+which needs no site in aapd. Android Auto needs the four sites that turn
+the cluster display on, size it and start the map; a build where the
+place the map is asked for again as the phone reconnects is missing or in
+a form the patch does not know is patched without it. Neither file on `/` is
 written but to put back a patch an earlier release wrote, from verified
 backups, by atomic rename. The install patches any build whose sites are
 all found and verify, on trial until it has run healthy on that car; no

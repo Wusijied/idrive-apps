@@ -11,21 +11,35 @@
  * FakeRender speaks the render control protocol: on connect a status and the
  * log backlog. Like the render, it maps on its own: stream(true) -> starting,
  * then showing the "map" page at 30 updates/s; stream(false) -> idle. The map
- * stays when the connection closes. guide -> the status with the new
+ * stays when the connection closes. With `statusDelayMs` set, its status
+ * after a cluster or hud command comes that much later. guide -> the status with the new
  * hide_bmw_guidance (none with `hide` null, as a tool before the switch).
  *
  * FakePatch speaks the patch daemon protocol: on connect the log backlog and
  * the current state; apply -> busy, then patched with the asked panel;
- * revert -> busy, then original; an Android Auto change -> busy, then
- * done after STEP_MS, or with `holdAa` set when the test calls
- * releaseAa(failure); status -> the current state; a command
+ * revert -> busy, then original; an Android Auto change -> busy, then,
+ * after STEP_MS (or with `holdAa` set when the test calls
+ * releaseAa(failure)), as patchd answers it: what the running aapd runs
+ * stays, and the change waits for the next head-unit start (pending,
+ * runDpi, runCard), or nothing waits when aapd runs it already; a Zoom or
+ * card change while Android Auto's patch is not planned is only saved;
+ * aaStart() is that head-unit start; status -> the current state; a command
  * while one runs -> refused, to its asker; reboot -> restarting, or with
  * `rebootFails` set, failed with that code. The map settings per driver
  * profile as patchd keeps them: `map` the settings in effect, `shared` and
  * `own` (by id) the rest, `current` the profile last told; profile and
- * profile-own answer as patchd does (profile-own refused for another id), or
- * not at all with `profileMute` set (a patchd before profiles); cluster,
- * hud, hud-size and hud-pos change `map`.
+ * profile-own answer as patchd does (profile-own refused for another id),
+ * `profileDelayMs` late, refused with `profileRefuse` set, by closing the
+ * connection with `profileDrop` set
+ * (a patchd restarting), or not at all with `profileMute` set (a patchd
+ * before profiles); its status says whether any profile has own settings,
+ * sent again `statusDelayMs` after a tick changes that;
+ * cluster,
+ * hud, hud-size, hud-pos and hud-keep-shown change `map`, and one that names
+ * a profile and set ("profile", "own") other than the ones in effect is
+ * refused as patchd refuses it (one naming none while a profile has own
+ * settings too), with the settings in effect; one saved is answered
+ * `saveMs` later with the settings in effect.
  *
  * FakeLogs speaks the logs socket: on connect its state; save -> saving,
  * then the new archive first in the list (or `failWith` as the error).
@@ -192,7 +206,13 @@ class FakeRender extends LineServer {
         }
         if (msg.cmd === 'cluster' && msg.on !== undefined) {
             this.cluster = Number(msg.on);
-            this._broadcast(this._status());
+            if (!this.statusDelayMs) this._broadcast(this._status());
+        }
+        if (msg.cmd === 'hud' || msg.cmd === 'cluster') {
+            if (this.statusDelayMs) {
+                clearTimeout(this._statusTimer);
+                this._statusTimer = setTimeout(() => this._broadcast(this._status()), this.statusDelayMs);
+            }
         }
         if (msg.cmd === 'hud') {
             if (msg.on !== undefined) this.hud = Number(msg.on);
@@ -203,7 +223,7 @@ class FakeRender extends LineServer {
             if (msg.hud_y !== undefined) this.hudY = Number(msg.hud_y);
             if (msg.hud_edge_fade_pct !== undefined && this.hudFade !== null) this.hudFade = Number(msg.hud_edge_fade_pct);
             if (msg.hud_keep_shown !== undefined && this.hudKeep !== null) this.hudKeep = Number(msg.hud_keep_shown);
-            this._broadcast(this._status());
+            if (!this.statusDelayMs) this._broadcast(this._status());
         }
     }
 }
@@ -249,13 +269,49 @@ class FakePatch extends LineServer {
         this._broadcast(this._status());
     }
 
+    /* What the running aapd runs: {dpi, card}, or null for no patch. */
+    _aaRun() {
+        const a = this.aa;
+        if (a.pending) return a.runDpi != null ? { dpi: a.runDpi, card: a.runCard || 'shown' } : null;
+        return a.state === 'patched' ? { dpi: a.dpi, card: a.diskCard || 'shown' } : null;
+    }
+
+    /* Android Auto's patch is planned for the next start. */
+    _aaArmed() {
+        const a = this.aa;
+        return a.pending ? a.pending === 'apply' : a.state === 'patched';
+    }
+
+    /* The state once plan (null: Remove patch) is armed while aapd runs run. */
+    _aaAfter(plan, run, chosen) {
+        const same = (plan && run && plan.dpi === run.dpi && plan.card === run.card) || (!plan && !run);
+        const planned = plan ? { dpi: plan.dpi, diskCard: plan.card } : {};
+        if (same) return Object.assign({ state: plan ? 'patched' : 'original' }, planned, chosen, { removable: !!plan });
+        return Object.assign({ state: 'unknown', pending: plan ? 'apply' : 'revert', aapd: 'deferred' }, planned, chosen,
+            { removable: !!plan, runDpi: run ? run.dpi : null, runCard: run ? run.card : null });
+    }
+
+    /* The next head-unit start: aapd runs what is planned, nothing waits. */
+    aaStart() {
+        const a = this.aa, chosen = { density: a.density, card: a.card, densities: a.densities };
+        this.aa = this._aaArmed() ? this._aaAfter({ dpi: a.dpi, card: a.diskCard || 'shown' }, { dpi: a.dpi, card: a.diskCard || 'shown' }, chosen)
+            : this._aaAfter(null, null, chosen);
+        this._rebooting = false;
+        this.restart = { state: 'idle' };
+        this._broadcast(this._status());
+    }
+
     _status() {
         return { ev: 'status', state: this.busy ? 'busy' : this.state, panel: this.panel,
             res: this.res, safe: this.safe, mapurl: this.mapurl, carplay: this.carplay, reason: this.reason,
-            pending: this.pending, conflict: this.conflict, recovered: this.recovered, aa: this.aa,
+            pending: this.pending, conflict: this.conflict, recovered: this.recovered, removed: this.removed, aa: this.aa,
             removable: this.removable !== null ? this.removable : this.pending === 'apply' || (!this.pending && ['patched', 'unknown', 'error'].includes(this.state)),
             busy: this.busy ? 'carplay' : this.aa.state === 'busy' ? 'aa' : this._rebooting ? 'restart' : null,
-            restart: this.restart, wifi: this.wifi };
+            restart: this.restart, wifi: this.wifi, own_settings: this._ownSettings() };
+    }
+
+    _ownSettings() {
+        return Object.keys(this.own).length > 0;
     }
 
     /* patchd's profileCmd: the settings in effect saved into the entry they
@@ -274,10 +330,14 @@ class FakePatch extends LineServer {
         }
         const target = id && this.own[id] ? id : null;
         const want = target ? this.own[target] : this.shared;
+        const ownBefore = msg.cmd === 'profile-own' ? !msg.on || this._ownSettings() : null;
         const changed = JSON.stringify(want) !== JSON.stringify(this.map);
         this.active = target;
         this.map = want;
-        this._send(socket, { ev: `${msg.cmd}-reply`, ok: true, id, own: !!target, changed, settings: want });
+        const r = { ev: `${msg.cmd}-reply`, ok: true, id, own: !!target, changed, settings: want, own_settings: this._ownSettings() };
+        if (this.profileDelayMs) setTimeout(() => this._send(socket, r), this.profileDelayMs);
+        else this._send(socket, r);
+        if (ownBefore !== null && ownBefore !== this._ownSettings()) setTimeout(() => this._broadcast(this._status()), this.statusDelayMs || 0);
         if (changed) this._broadcast({ ev: 'map-settings', settings: this.map });
     }
 
@@ -310,6 +370,18 @@ class FakePatch extends LineServer {
             if ('hud_simple' in this.map) this._send(socket, { ev: 'map-settings', settings: this.map });
             return;
         }
+        const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
+            'hud-simple-size': ['hud_simple_width_pct'], 'hud-simple-pos': ['hud_simple_offset_x', 'hud_simple_offset_y'],
+            'hud-simple-font': ['hud_simple_font_pct'], 'hud-simple-style': ['hud_simple_style'],
+            'hud-keep-shown': ['hud_keep_shown'], 'hud-fade': ['hud_edge_fade_pct'] };
+        if (MAP[msg.cmd] || msg.cmd === 'hud-simple') {
+            if (!('profile' in msg) ? this._ownSettings() : this.current === undefined || msg.profile !== this.current ||
+                    (msg.own === 1) !== !!(msg.profile && this.own[msg.profile])) {
+                this._send(socket, { ev: `${msg.cmd}-reply`, ok: false, refused: 'profile', reason: 'not the driver profile in effect',
+                    settings: this.map, own_settings: this._ownSettings() });
+                return;
+            }
+        }
         if (msg.cmd === 'hud-simple') {
             if (this.hudModeFailure) {
                 this._send(socket, { ev: 'hud-simple-reply', ok: false, reason: 'write failed' });
@@ -322,20 +394,22 @@ class FakePatch extends LineServer {
             return;
         }
         if (msg.cmd === 'profile' || msg.cmd === 'profile-own') {
-            if (!this.profileMute) this._profile(msg, socket);
+            if (this.profileDrop) socket.destroy();
+            else if (this.profileRefuse) this._send(socket, { ev: 'refused', cmd: msg.cmd, reason: 'not now' });
+            else if (!this.profileMute) this._profile(msg, socket);
             return;
         }
-        const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
-            'hud-simple-size': ['hud_simple_width_pct'], 'hud-simple-pos': ['hud_simple_offset_x', 'hud_simple_offset_y'],
-            'hud-simple-font': ['hud_simple_font_pct'], 'hud-simple-style': ['hud_simple_style'],
-            'hud-keep-shown': ['hud_keep_shown'], 'hud-fade': ['hud_edge_fade_pct'] };
         if (MAP[msg.cmd]) {
             const v = (msg.cmd === 'hud-pos' || msg.cmd === 'hud-simple-pos') ? [msg.hud_x, msg.hud_y]
                 : [(msg.cmd === 'hud-size' || msg.cmd === 'hud-simple-size') ? msg.hud_width_pct : msg.cmd === 'hud-simple-font' ? msg.hud_font_pct : msg.cmd === 'hud-simple-style' ? msg.style : msg.cmd === 'hud-fade' ? msg.hud_edge_fade_pct : msg.on];
             this.map = Object.assign({}, this.map);
             MAP[msg.cmd].forEach((k, i) => { this.map[k] = v[i]; });
-            if (msg.cmd === 'hud' && msg.on === 1) this.map.hud_simple = 0;
-            this._broadcast({ ev: 'map-settings', settings: this.map });
+            if (msg.cmd === 'hud' && msg.on === 1 && 'hud_simple' in this.map) this.map.hud_simple = 0;
+            /* answered once saved, with the settings in effect */
+            setTimeout(() => {
+                this._send(socket, { ev: `${msg.cmd}-reply`, ok: true, settings: this.map });
+                this._broadcast({ ev: 'map-settings', settings: this.map });
+            }, this.saveMs || 0);
             return;
         }
         if (msg.cmd === 'reboot') {
@@ -364,14 +438,15 @@ class FakePatch extends LineServer {
         if (/^aa-/.test(msg.cmd)) {
             const density = msg.cmd === 'aa-density' ? msg.value : this.aa.density;
             const card = msg.cmd === 'aa-card' ? msg.value : this.aa.card || 'shown';
-            const after = msg.cmd === 'aa-revert' ? { state: 'original' } : { state: 'patched', dpi: density, diskCard: card };
-            const before = this.aa;
+            const before = this.aa, run = this._aaRun(), densities = before.densities;
+            const plan = msg.cmd === 'aa-revert' ? null : msg.cmd === 'aa-apply' || this._aaArmed() ? { dpi: density, card } : undefined;
             this.aa = Object.assign({}, this.aa, { state: 'busy', reason: msg.cmd === 'aa-revert' ? 'reverting' : 'applying' });
             this._broadcast(this._status());
             /* failure: the change failed so, the values on disk as they were */
             const finish = (failure) => {
                 this.aa = failure ? Object.assign({}, before, { state: 'error', reason: failure, error: failure })
-                    : { state: after.state, dpi: after.dpi, diskCard: after.diskCard, density, card, densities: this.aa.densities, aapd: 'restarted', removable: after.state === 'patched' };
+                    : plan === undefined ? Object.assign({}, before, { density, card })
+                    : this._aaAfter(plan, run, { density, card, densities });
                 this.log(msg.cmd + ' done');
                 this._broadcast(this._status());
             };

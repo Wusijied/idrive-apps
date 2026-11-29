@@ -46,17 +46,16 @@ MapFeed::MapFeed(const FeedConfig &cfg)
          * counts, and no status request is outstanding on it. */
         refused_.clear();
         status_asked_ = false;
+        target_states_.clear();   /* each target's comes again on this connection */
         log_info("render: connected to the cluster renderer (%s; %s)", client_.backend.c_str(), client_.targets.c_str());
         if (!layer_) {
             make_layer();
-        } else if (cfg_.always_packed && unpacked_why_ != kOddSize &&
-                   (unpacked_why_ == nullptr) != client_.takes_always_packed()) {
-            /* a cluster-render that takes always_packed now, or no longer:
-             * the layer made again for it, its next write whole */
-            keep_newest();
-            client_.drop(layer_);
-            layer_ = 0;
-            make_layer();
+        } else if ((cfg_.always_packed && unpacked_why_ != kOddSize &&
+                    (unpacked_why_ == nullptr) != client_.takes_always_packed()) ||
+                   layer_fresh_ != client_.takes_fresh_ms()) {
+            /* a cluster-render that takes always_packed or fresh_ms now, or
+             * no longer: the layer made again for it, its next write whole */
+            remake_layer();
         }
     };
     client_.on_layer = [this](uint32_t ref, const std::string &state, const std::string &reason) {
@@ -69,6 +68,7 @@ MapFeed::MapFeed(const FeedConfig &cfg)
     };
     client_.on_target = [this](const std::string &t, const std::string &state, const std::string &holder,
                                const std::string &) {
+        target_states_[t] = state;
         if (t != drawn_target())
             return;
         target_state_ = state;
@@ -83,10 +83,15 @@ MapFeed::MapFeed(const FeedConfig &cfg)
         max_kb_ = max;
         budget_reason_ = reason;
     };
-    client_.on_error = [this](const std::string &op, uint32_t, const std::string &reason) {
+    client_.on_error = [this](const std::string &op, uint32_t ref, const std::string &reason) {
         log_error("render: %s refused: %s", op.c_str(), reason.c_str());
         if (op == "layer") {
             refused_ = reason;
+            /* the hosted layer refused: on the feed's own target (poll) */
+            if (hosted() && ref == layer_) {
+                host_unusable_ = true;
+                remake_ = true;
+            }
         }
     };
     client_.on_status = [this](const std::string &text) {
@@ -136,14 +141,12 @@ void MapFeed::make_layer()
         if (!host_crop(MapRect{q.x, q.y, q.w, q.h}, cfg_.video.w, cfg_.video.h,
                        MapRect{(uint32_t)host_.src_x, (uint32_t)host_.src_y, host_.src_w, host_.src_h},
                        MapRect{(uint32_t)host_.x, (uint32_t)host_.y, host_.w, host_.h}, &crop, &place)) {
-            refused_ = "the host's part of " + cfg_.target + " misses the map";
-            log_error("render: %s", refused_.c_str());
+            fall_back("the host's part of " + cfg_.target + " misses the map");
             return;
         }
         const uint32_t dw = (crop.w < place.w ? crop.w : place.w) & ~3u, dh = (crop.h < place.h ? crop.h : place.h) & ~1u;
         if (dw < 64 || dh < 32) {
-            refused_ = "the map's part in the host's rect is smaller than 64x32";
-            log_error("render: %s", refused_.c_str());
+            fall_back("the map's part in the host's rect is smaller than 64x32");
             return;
         }
         q = crk::QuadRect{place.x, place.y, place.w, place.h};
@@ -162,7 +165,7 @@ void MapFeed::make_layer()
         shape_.level_bits = cfg_.video.level_bits;
         if (cfg_.vpp_scale)
             part_ = OutputPart{crop.x, crop.y, crop.w, crop.h, dw, dh};
-        log_info("render: hosted by a scene on %s: the map's %ux%u at %u,%u, as %ux%u%s", host_.into.c_str(), crop.w,
+        log_info("render: hosted on %s: the map's %ux%u at %u,%u, as %ux%u%s", host_.into.c_str(), crop.w,
                  crop.h, crop.x, crop.y, dw, dh, part_.set() ? ", made by VPP (hosted_vpp_scale)" : "");
     } else if (cfg_.target == "hud" && cfg_.scale_down && (sw < cfg_.video.w || sh < cfg_.video.h) && sw >= 64 &&
                sh >= 32 && sw <= cfg_.video.w && sh <= cfg_.video.h) {
@@ -207,6 +210,8 @@ void MapFeed::make_layer()
         vo.always_packed = !why;
         vo.pan_blocks = vo.pan_blocks || vo.always_packed;
     }
+    vo.fresh_ms = client_.takes_fresh_ms() ? kFreshMs : 0;
+    layer_fresh_ = vo.fresh_ms != 0;
     lo_ = cr::LayerOptions();
     lo_.target = drawn_target();
     lo_.klass = "content";
@@ -215,6 +220,9 @@ void MapFeed::make_layer()
     lo_.contend = !hosted();
     lo_.guide_hold = cfg_.guide_hold;
     lo_.yield = hosted() || cfg_.target != "hud" || !cfg_.hud_keep_shown;
+    /* marked as the hosted map, so a theme hosting it from its layers draws
+     * it under them (an older renderer ignores the field) */
+    lo_.hosted = hosted() ? cfg_.target : std::string();
     lo_.x = (int)q.x;
     lo_.y = (int)q.y;
     lo_.w = q.w;
@@ -230,17 +238,30 @@ void MapFeed::make_layer()
              vo.always_packed ? ", every update packed (always_packed)" : "");
 }
 
+void MapFeed::fall_back(const std::string &why)
+{
+    log_warn("render: %s: the map on %s instead, until the host changes", why.c_str(), cfg_.target.c_str());
+    host_unusable_ = true;
+    make_layer();
+}
+
 void MapFeed::set_host(const cr::Host &h)
 {
     if (h == host_)
         return;
     host_ = h;
+    host_unusable_ = remake_ = false;
     part_ = OutputPart();   /* the next layer's, if any */
     if (!hosted())
         log_info("render: %s is not hosted any more: the map on its own target", cfg_.target.c_str());
     else
-        log_info("render: %s hosted by a scene on %s at %ux%u+%d+%d%s", cfg_.target.c_str(), h.into.c_str(), h.w, h.h,
+        log_info("render: %s hosted on %s at %ux%u+%d+%d%s", cfg_.target.c_str(), h.into.c_str(), h.w, h.h,
                  h.x, h.y, h.shown ? "" : ", hidden there: nothing sent");
+    remake_layer();
+}
+
+void MapFeed::remake_layer()
+{
     if (layer_) {
         keep_newest();
         client_.drop(layer_);
@@ -341,10 +362,7 @@ void MapFeed::set_hud_width(unsigned pct)
         return;
     /* the texture's size changes with it: a new layer at the new size */
     log_info("render: HUD map %u%% wide", pct);
-    keep_newest();
-    client_.drop(layer_);
-    layer_ = 0;
-    make_layer();
+    remake_layer();
 }
 
 void MapFeed::set_guide_hold(bool hold)
@@ -359,6 +377,14 @@ void MapFeed::set_guide_hold(bool hold)
 void MapFeed::poll(int64_t now_ms)
 {
     client_.poll(now_ms);
+    if (remake_) {
+        remake_ = false;
+        log_warn("render: the hosted layer refused: the map on %s instead, until the host changes", cfg_.target.c_str());
+        remake_layer();
+    }
+    follow_seen(now_ms);
+    follow_await(now_ms);
+    keep_layer(now_ms);
     send_pending(now_ms);
     if (connected_ && !client_.connected()) {
         connected_ = false;
@@ -401,7 +427,7 @@ void MapFeed::offer(std::vector<uint8_t> *atlas, uint64_t id, int64_t now_ms)
 {
     if (layer_ && client_.connected())
         frames_++;
-    if (scaling_ || !sending() || !client_.frame(layer_, atlas, id)) {
+    if (scaling_ || !sending() || unseen() || !client_.frame(layer_, atlas, id)) {
         hold(atlas, id);
     } else {
         id_ = id;
@@ -428,7 +454,7 @@ void MapFeed::repeat(uint64_t id, int64_t now_ms)
     id_ = id;
     if (layer_ && client_.connected())
         frames_++;
-    if (sending())
+    if (sending() && !unseen())
         send_newest();
     count_second(now_ms);
 }
@@ -446,17 +472,19 @@ void MapFeed::send_pending(int64_t now_ms)
     uint64_t sid = 0;
     if (worker_.take(&scaled_, &sid, shape_, in_worker_ ? &held_ : nullptr)) {
         in_worker_ = false;
-        if (!scaled_.empty() && layer_)
+        if (unseen())
+            held_new_ = !held_.empty();   /* scaled again when seen */
+        else if (!scaled_.empty() && layer_)
             client_.frame(layer_, &scaled_, sid);
     }
     /* a VPP-made picture goes as it is, after the worker's */
     if (held_part_.set()) {
-        if (held_new_ && sending() && worker_.idle())
+        if (held_new_ && sending() && worker_.idle() && !unseen() && !awaiting(now_ms))
             held_new_ = !client_.frame(layer_, &held_, id_);
         return;
     }
     if (!scaling_ || !held_new_ || elsewhere_ || in_worker_ || !sending() || now_ms < next_send_ms_ ||
-        !worker_.idle())
+        !worker_.idle() || unseen() || awaiting(now_ms))
         return;
     if (worker_.submit(&held_, id_, shape_)) {
         held_new_ = false;
@@ -486,7 +514,8 @@ void MapFeed::changed(uint64_t id)
 
 bool MapFeed::wants_picture(int64_t now_ms) const
 {
-    return elsewhere_ && held_new_ && sending() && now_ms >= next_send_ms_ && worker_.idle();
+    return elsewhere_ && held_new_ && sending() && now_ms >= next_send_ms_ && worker_.idle() && !unseen() &&
+           !awaiting(now_ms);
 }
 
 bool MapFeed::latest(std::vector<uint8_t> *out) const
@@ -505,12 +534,96 @@ bool MapFeed::disabled() const
     return client_.connected() && d != client_.disabled.end() && d->second;
 }
 
+bool MapFeed::unseen() const
+{
+    if (hosted() && !host_.shown)
+        return true;
+    /* The target in a state in which the renderer writes nothing of it; and
+     * only for a layer made with fresh_ms, without which the renderer would
+     * write a frame from before first when the map is seen again. */
+    if (!layer_ || !client_.connected() || !lo_.visible || layer_state_ != "waiting" || !layer_fresh_)
+        return false;
+    const auto t = target_states_.find(drawn_target());
+    return t != target_states_.end() && (t->second == "parked" || t->second == "waiting" || t->second == "unavailable");
+}
+
+void MapFeed::follow_seen(int64_t now_ms)
+{
+    const bool unseen = this->unseen();
+    if (unseen == unseen_)
+        return;
+    unseen_ = unseen;
+    log_info("render: the map on %s %s", drawn_target().c_str(),
+             unseen ? "is not seen: no frames, the layer kept with repeats" : "is seen: its frames at their rate");
+    if (unseen) {
+        kept_ms_ = now_ms;
+        await_until_ms_ = -1;
+        return;
+    }
+    next_send_ms_ = 0;   /* a layer that scales: the newest picture to the worker now */
+    /* The producer's newest picture on its way goes first: the one at hand
+     * waits for it, kAwaitMs at most (fresh_ms holds the renderer's older
+     * frame meanwhile). */
+    if (picture_coming_) {
+        await_id_ = id_;
+        await_until_ms_ = now_ms + kAwaitMs;
+        return;
+    }
+    send_at_hand();
+}
+
+void MapFeed::send_at_hand()
+{
+    if (!sending())
+        return;
+    std::vector<uint8_t> copy;
+    if (held_new_)
+        send_newest();
+    else if (client_.latest(layer_, &copy))
+        client_.frame(layer_, &copy, id_);
+}
+
+bool MapFeed::awaiting(int64_t now_ms) const
+{
+    return await_until_ms_ >= 0 && id_ == await_id_ && now_ms < await_until_ms_;
+}
+
+void MapFeed::follow_await(int64_t now_ms)
+{
+    if (await_until_ms_ < 0)
+        return;
+    if (id_ != await_id_) {
+        await_until_ms_ = -1;
+    } else if (now_ms >= await_until_ms_) {
+        await_until_ms_ = -1;
+        send_at_hand();
+    }
+}
+
+int64_t MapFeed::keep_every_ms() const
+{
+    const int64_t quarter = (int64_t)cfg_.video.stall_ms / 4;
+    return quarter > 0 && quarter < kUnseenMs ? quarter : kUnseenMs;
+}
+
+void MapFeed::keep_layer(int64_t now_ms)
+{
+    if (!unseen_ || !layer_ || !client_.connected() || !lo_.visible || now_ms - kept_ms_ < keep_every_ms())
+        return;
+    client_.repeat(layer_, id_);
+    kept_ms_ = now_ms;
+}
+
 int64_t MapFeed::wake_in_ms(int64_t now_ms) const
 {
+    if (scaling_ && layer_ && !worker_.idle())
+        return worker_.done_fd() >= 0 ? -1 : kScaleWaitMs;
+    if (unseen_ && layer_)
+        return std::max<int64_t>(1, kept_ms_ + keep_every_ms() - now_ms);
+    if (await_until_ms_ >= 0)
+        return std::max<int64_t>(1, await_until_ms_ - now_ms);
     if (!scaling_ || !layer_)
         return -1;
-    if (!worker_.idle())
-        return kScaleWaitMs;
     return held_new_ && sending() && !disabled() ? std::max<int64_t>(1, next_send_ms_ - now_ms) : -1;
 }
 

@@ -21,8 +21,8 @@ var car = require('./head_unit_env.js');   /* a HIGH head unit, coded KI_KOMBI_V
 var record = require('../patch_record.js');
 
 var fs = require('fs');
-var os = require('os');
 var path = require('path');
+var tmp = require('./tmp.js');
 var crypto = require('crypto');
 var cp = require('child_process');
 
@@ -117,7 +117,7 @@ function inRegion(d, off, len) { return d.every(function (x) { return x >= off &
 if (!fs.existsSync(SRC)) { process.stdout.write('SKIP: set CARPLAY_BIN to a copy of the unit\'s /usr/bin/carplay (carplay 22.28.3)\n'); process.exit(0); }
 ok('source is the known pristine build', sha256(SRC) === ORIG_SHA, sha256(SRC));
 
-var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woc-patch-'));
+var dir = tmp.dir();
 var tgt = path.join(dir, 'carplay');
 fs.writeFileSync(tgt, fs.readFileSync(SRC));
 var SRCBUF = fs.readFileSync(SRC);
@@ -277,17 +277,24 @@ try {
         r = plan(other, ['--panel', 'high']);
         ok(m[0] + ': planned in memory, the file untouched', r.code === 0 && !!r.plan && sha256(other) === oSha, r.out);
     });
-    /* a site holding neither the shipped bytes nor our edit: the geometry's
-     * physical size, which the classifier alone reads as stock */
-    var siteSha = otherFile(function (b) { b[0x20ca36] ^= 0x01; });
-    r = run(['status', '--target', other]);
-    ok('another physical size at the geometry site: a modified build, the site named',
-        /known:\s+yes, modified build \(neither the shipped bytes nor our edit at 0x20ca32\)/.test(r.out), r.out);
-    r = plan(other, ['--panel', 'high', '--unproven']);
-    ok('another physical size at the geometry site: plan refused, also with --unproven, nothing written', r.code !== 0 && !r.plan &&
-        /in memory needs the pristine build on disk: neither the shipped bytes nor our edit at 0x20ca32/.test(r.out) && sha256(other) === siteSha, r.out);
-    r = run(['probe', other]);
-    ok('another physical size at the geometry site: probe prints no differs line (status names the site)', r.code === 0 && !/^differs:/m.test(r.out), r.out);
+    /* geometry immediates the classifier reads as stock holding other bytes
+     * than the shipped file: this tool's safe area (504x368 at 286,72) over a
+     * stock geometry, as another tool's restore of its own backup leaves it
+     * (the file reported in #245), and another physical size. The locator's
+     * checks decide: planned, the file untouched. */
+    [['this tool\'s safe area over a stock geometry', function (b) {
+        Buffer.from('00000000f8010000', 'hex').copy(b, 0x20ca66); Buffer.from('700100001e014800', 'hex').copy(b, 0x20ca74); },
+        'fed8e394ffd1aa1da24b4a537409d58723cf6e8c67b78f97967a6d43c0cc7b37'],
+     ['another physical size', function (b) { b[0x20ca36] ^= 0x01; }, null]].forEach(function (m) {
+        var siteSha = otherFile(m[1]);
+        if (m[2]) ok(m[0] + ': the file reported in #245', siteSha === m[2], siteSha);
+        r = run(['status', '--target', other]);
+        ok(m[0] + ': status pristine, res ORIGINAL', /known:\s+yes, pristine/.test(r.out) && /^res:\s+ORIGINAL/m.test(r.out), r.out);
+        r = run(['probe', other]);
+        ok(m[0] + ': probe patchable, no differs line (the bytes are at a site)', !/^differs:/m.test(r.out) && /^patchable:\s+yes$/m.test(r.out), r.out);
+        r = plan(other, ['--panel', 'high']);
+        ok(m[0] + ': planned in memory, the file untouched', r.code === 0 && !!r.plan && sha256(other) === siteSha, r.out);
+    });
     /* the shipped file: no differs line */
     r = run(['probe', tgt]);
     ok('the shipped file: probe prints no differs line', r.code === 0 && !/^differs:/m.test(r.out), r.out);
@@ -494,8 +501,8 @@ try {
     foreign[MAPURL[0][0] + 4] ^= 0x20;
     fs.writeFileSync(e1234, foreign);
     r = run(['status', '--target', e1234]);
-    ok('foreign map URL bytes: NOT APPLIED, the build still known', /^mapurl:\s+NOT APPLIED \(map URL: log string not found\)$/m.test(r.out) &&
-        /known:\s+yes, modified build/.test(r.out), r.out);
+    ok('foreign map URL bytes: NOT APPLIED, the build pristine (the locator decides)', /^mapurl:\s+NOT APPLIED \(map URL: log string not found\)$/m.test(r.out) &&
+        /known:\s+yes, pristine/.test(r.out), r.out);
     r = run(['apply', '--target', e1234, '--panel', 'high', '--yes']);
     ok('foreign map URL bytes: an earlier release\'s patch holds the other edits, those bytes as found', r.code === 0 &&
         JSON.stringify(mapUrlBytes(fs.readFileSync(e1234))) === JSON.stringify(mapUrlBytes(foreign)), r.out);
@@ -508,8 +515,8 @@ try {
     foreign[SHOWUI[0][0] + 40] ^= 0x20;
     fs.writeFileSync(e1234, foreign);
     r = run(['status', '--target', e1234]);
-    ok('foreign ShowUI log text bytes: NOT APPLIED, the build still known', /^showui:\s+NOT APPLIED \(ShowUI URL: ShowUI not called with the alternate display URL\)$/m.test(r.out) &&
-        /known:\s+yes, modified build/.test(r.out), r.out);
+    ok('foreign ShowUI log text bytes: NOT APPLIED, the build pristine (the locator decides)', /^showui:\s+NOT APPLIED \(ShowUI URL: ShowUI not called with the alternate display URL\)$/m.test(r.out) &&
+        /known:\s+yes, pristine/.test(r.out), r.out);
     r = run(['apply', '--target', e1234, '--panel', 'high', '--yes']);
     ok('foreign ShowUI log text bytes: an earlier release\'s patch holds the other edits, those bytes as found', r.code === 0 &&
         JSON.stringify(rangeBytes(SHOWUI, fs.readFileSync(e1234))) === JSON.stringify(rangeBytes(SHOWUI, foreign)), r.out);
@@ -668,11 +675,9 @@ try {
     try { fs.readdirSync(dir).forEach(function (f) { fs.unlinkSync(path.join(dir, f)); }); fs.rmdirSync(dir); } catch (e) {}
 }
 
-/* The cluster-coding gate and the patch record: a car not coded
- * KI_KOMBI_VARIANT 7, or whose coding cannot be read, is planned only with
- * --unproven, the plan's summary saying how the coding read; a revert of an
- * earlier release's patch records whether it ran healthy, with the URLs and
- * the geometry it held. */
+/* The cluster coding and the patch record: the plan's summary says how the
+ * coding read; a revert of an earlier release's patch records whether it ran
+ * healthy, with the URLs and the geometry it held. */
 function codingAndRecord() {
     var r, ct = path.join(dir, 'carplay_coding');
     function fresh() {
@@ -698,21 +703,37 @@ function codingAndRecord() {
         ok('coding: status names it', /^coding:\s+KI_KOMBI_VARIANT 7$/m.test(r.out), r.out);
         r = plan(ct, ['--panel', 'high']);
         ok('coding: variant 7, the plan says the coding is ok', r.code === 0 && !!r.plan && (summaryOf(r.out) || {}).coding === 'ok', r.out);
-        [[function () { car.coding(9); }, 'KI_KOMBI_VARIANT 9 is not the supported cluster coding (7)', /^coding:\s+KI_KOMBI_VARIANT 9$/m, 'refused'],
-         [function () { car.coding(7, 0x0b); }, 'the cluster coding cannot be read (coding not valid (flags 0xb))', /^coding:\s+unreadable \(coding not valid/m, 'unreadable'],
-         [function () { car.coding(null); }, 'the cluster coding cannot be read', /^coding:\s+unreadable \(.* unreadable\)$/m, 'unreadable']].forEach(function (c) {
+        /* KI_KOMBI_VARIANT 7 and a coding that cannot be read (as 7) are
+         * planned, the summary naming the coding; 0 (no cluster display)
+         * and every other cluster are refused, --unproven (what earlier
+         * releases' records pass) or not. */
+        ok('coding: variant 7, the summary names it', (summaryOf(r.out) || {}).variant === 7, r.out);
+        [[function () { car.coding(7, 0x0b); }, /^coding:\s+unreadable \(coding not valid/m],
+         [function () { car.coding(null); }, /^coding:\s+unreadable \(.* unreadable\)$/m]].forEach(function (c) {
             fresh();
             c[0]();
             r = run(['status', '--target', ct]);
-            ok('coding: status reads ' + c[2], c[2].test(r.out), r.out);
+            ok('coding: status reads ' + c[1], c[1].test(r.out), r.out);
             r = plan(ct, ['--panel', 'high']);
-            ok('coding: plan refused (' + c[1] + '), no plan, nothing written', r.code !== 0 && r.out.indexOf('refusing: ' + c[1]) >= 0 && /pass --unproven/.test(r.out) &&
-                !r.plan && sha256(ct) === ORIG_SHA && !fs.existsSync(ct + '.woc-orig') && rec() === 'none', r.out);
-            r = plan(ct, ['--panel', 'high', '--unproven']);
-            ok('coding: with --unproven (the Patch button) planned, the coding ' + c[3], r.code === 0 && !!r.plan && (summaryOf(r.out) || {}).coding === c[3] &&
-                sha256(ct) === ORIG_SHA, r.out);
+            var sum = summaryOf(r.out) || {};
+            ok('coding: ' + c[1] + ' planned as 7, the coding unreadable', r.code === 0 && !!r.plan && sum.coding === 'unreadable' && sum.variant === null &&
+                sha256(ct) === ORIG_SHA && rec() === 'none', r.out);
             car.coding(7);
         });
+        [[0, 'not supported on this car (KI_KOMBI_VARIANT 0: no cluster display is coded)'],
+         [9, 'built in on this cluster (KI_KOMBI_VARIANT 9: CarPlay and Android Auto stream the cluster map themselves)'],
+         [10, 'built in on this cluster (KI_KOMBI_VARIANT 10: CarPlay and Android Auto stream the cluster map themselves)'],
+         [4, 'not supported on this cluster (KI_KOMBI_VARIANT 4; the map is made for KI_KOMBI_VARIANT 7)'],
+         [12, 'not supported on this cluster (KI_KOMBI_VARIANT 12; the map is made for KI_KOMBI_VARIANT 7)']].forEach(function (c) {
+            fresh();
+            car.coding(c[0]);
+            [[], ['--unproven']].forEach(function (extra) {
+                r = plan(ct, ['--panel', 'high'].concat(extra));
+                ok('coding: KI_KOMBI_VARIANT ' + c[0] + ' refused' + (extra.length ? ' with --unproven too' : '') + ', no plan, nothing written',
+                    r.code !== 0 && r.out.indexOf('error: refusing: ' + c[1] + '\n') >= 0 && !r.plan && sha256(ct) === ORIG_SHA, r.out);
+            });
+        });
+        car.coding(7);
 
         /* An earlier release's first patch, recorded on trial: its revert
          * leaves no healthy mark. */

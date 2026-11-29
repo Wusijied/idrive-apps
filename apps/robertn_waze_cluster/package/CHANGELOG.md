@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+按需加载车机语言。切换驾驶员时核对 HUD 设置的归属，保留简洁 HUD 和羽化选项。
+
+## R·仪表导航版本历史
+
 ## 0.6.36
 
 简洁 HUD 把每次导航查询的结果摘要（事件数、事件类型、不可靠事件数）交给后端记录，便于排查开始导航后 HUD 迟迟不显示转向。
@@ -74,6 +78,8 @@
 
 新增原生导航数据桥接、掉头方向识别、限速单位识别、路口距离进度条，以及简洁 HUD 的独立尺寸和位置设置。
 
+## 上游版本历史
+
 ## 0.6.19
 
 修复简洁 HUD 图层尺寸，覆盖 iDrive 7 的 453×320 可用区域并居中显示；配套后端升级到 0.13.3，增加开机启动和红绿灯取帧诊断日志。
@@ -97,6 +103,43 @@
 普通 HUD 地图支持边缘羽化，默认关闭，可选轻度、中度和强度，并随驾驶员设置保存。
 
 HUD 简洁模式在左上角显示已确认的红绿灯倒计时，在左下角显示有数据的限速。停车验证增加三个场景。
+
+## 0.6.19
+
+The app uses less background CPU and memory, loads translations only for the active language, and generates the Logs QR code faster.
+
+## 0.6.18
+
+The Status rows say Not supported only where the patch cannot be applied,
+and why: `Not supported on this head unit`, `Not supported — no cluster
+display`, `Not supported — this cluster`, or `Not supported — this
+CarPlay version` (`this Android Auto version`). A patch turned off with
+Remove patch reads `Removed`, a cluster that shows the map by itself
+`Built in`, and a failure `Failed — press Patch to try again` where Patch
+can retry it. Neither section offers Patch where it is not supported or
+built in.
+
+## 0.6.17
+
+With Own settings for this driver in use, the page loads the current
+driver's settings each time it opens and follows a driver change at once,
+and a Show on or HUD change is saved only for the driver in use, so it no
+longer ends up in another driver's settings and comes back a few seconds
+later. If the driver profile can't be read, these settings stay greyed and
+the page says `Driver profile can't be read`. Requires the next
+waze-on-cluster.
+
+## 0.6.16
+
+Android Auto: Patch, Remove patch, Zoom and Hide phone's turn card can be
+changed again while a change waits for the head-unit restart; one restart
+applies the last choice. The cluster map row stays on while Android Auto
+still runs its patch until that restart.
+
+## 0.6.15
+
+When boot recovery removes the Android Auto patch because Android Auto
+crashed with it, Android Auto's Status reads `Removed — Android Auto crashed`.
 
 ## 0.6.14
 

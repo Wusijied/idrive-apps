@@ -33,9 +33,9 @@ var carplayProc = require('./carplay_proc.js');
 var earlier = require('./earlier_patcher.js');
 
 var fs = require('fs');
-var os = require('os');
 var net = require('net');
 var path = require('path');
+var tmp = require('./tmp.js');
 var cp = require('child_process');
 
 var PATCHD = path.join(__dirname, '..', 'patchd.js');
@@ -53,12 +53,7 @@ function ok(name, cond, detail) {
 if (!fs.existsSync(SRC)) { process.stdout.write('SKIP: set CARPLAY_BIN to a copy of the unit\'s /usr/bin/carplay (carplay 22.28.3)\n'); process.exit(0); }
 var SRCBUF = fs.readFileSync(SRC);
 
-var dir = fs.mkdtempSync(path.join(os.tmpdir(), 'woc-patchd-'));
-var children = [];
-process.on('exit', function () {
-    children.forEach(function (c) { try { c.kill('SIGKILL'); } catch (e) {} });
-    try { cp.execFileSync('rm', ['-rf', dir]); } catch (e) {}
-});
+var dir = tmp.dir();
 
 var TGT = path.join(dir, 'carplay');
 var DROPIN = path.join(dir, 'carplay.service.d', '50-waze-on-cluster.conf');
@@ -113,8 +108,10 @@ fs.writeFileSync(path.join(BIN, 'systemctl'), '#!' + process.execPath + '\n' + [
     "if (a[0] === 'start') line += ' killed-pid-alive=' + alive(st.pid);",
     "fs.appendFileSync(" + JSON.stringify(CALLS) + ", line + '\\n');",
     "if (a[0] === 'show' && a.indexOf('DropInPaths') >= 0) process.stdout.write('DropInPaths=/run/other.conf' + (st.dropin === false ? '' : ' ' + " + JSON.stringify(DROPIN) + ") + '\\n');",
-    "else if (a[0] === 'show' && a.indexOf('Environment') >= 0) process.stdout.write('Environment=LD_PRELOAD=/usr/lib/libschedconfig.so.1\\n');",
-    "else if (a[0] === 'show' && a.indexOf('User') >= 0) process.stdout.write('User=cia_13002\\n');",
+    "else if (a[0] === 'show' && (a.indexOf('Environment') >= 0 || a.indexOf('User') >= 0)) {",
+    "    if (a.indexOf('Environment') >= 0) process.stdout.write('Environment=LD_PRELOAD=/usr/lib/libschedconfig.so.1\\n');",
+    "    if (a.indexOf('User') >= 0) process.stdout.write('User=cia_13002\\n');",
+    "}",
     "else if (a[0] === 'show') { if (st.mode === 'nopid') proc.stop(P); var p = st.mode === 'nopid' ? 0 : st.pid; process.stdout.write('MainPID=' + p + '\\nInvocationID=inv-' + p + '\\nExecMainStartTimestampMonotonic=5\\n'); }",
     "else if (a[0] === 'start') {",
     "    if (st.mode === 'startfail') { proc.stop(P); process.stderr.write('Job for carplay.service failed.\\n'); process.exit(1); }",
@@ -151,7 +148,6 @@ fs.chmodSync(MOUNT, 0o755);
 /* A dummy carplay main process; resolves .died to the signal that ended it. */
 function dummyCarplay() {
     var c = cp.spawn(process.execPath, ['-e', 'setInterval(function () {}, 1e6)'], { stdio: 'ignore' });
-    children.push(c);
     c.died = new Promise(function (r) { c.on('exit', function (code, signal) { r(signal || code); }); });
     return c;
 }
@@ -177,7 +173,7 @@ function newCalls() {
  * reads of its main PID (for its memory) or its unit's environment and user
  * (for the arming). */
 function restartCalls(calls) {
-    return calls.filter(function (l) { return !/^show carplay\.service -p (MainPID|Environment|User)$/.test(l); });
+    return calls.filter(function (l) { return !/^show carplay\.service( -p (MainPID|Environment|User))+$/.test(l); });
 }
 function mountCalls() { return fs.readFileSync(MOUNT_CALLS, 'utf8').split('\n').filter(Boolean); }
 function onDisk() { return fs.readFileSync(TGT); }
@@ -249,7 +245,6 @@ var patchd = cp.spawn(process.execPath, [PATCHD], {
     }),
     stdio: ['ignore', 'ignore', 'inherit'],
 });
-children.push(patchd);
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
@@ -497,32 +492,44 @@ async function main() {
         [TGT + '.woc-orig', TGT + '.woc-orig.json', TGT + '.woc-running', record.recordPath(TGT)].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
     }
 
-    /* CarPlay's Patch button on a car coded otherwise than KI_KOMBI_VARIANT
-     * 7, or whose coding cannot be read: patchd reports the conflict as
-     * Android Auto does, the button still patches, and the patch is recorded
-     * unproven (boot recovery turns it off after one failed start). On a
-     * variant-7 car the first patch is on trial. */
+    /* CarPlay's Patch button on KI_KOMBI_VARIANT 7 or a coding that cannot
+     * be read: no conflict, patched in memory, on trial (boot recovery turns
+     * it off after one failed start until a healthy run). Any other coding:
+     * the conflict, the button plans nothing; a car recoded under a patch
+     * reports the conflict while carplay still runs it. */
     setRecmgr(['HBAdasMgu'], true);
-    var cases = [[9, undefined, 'not supported on this car (KI_KOMBI_VARIANT 9)'], [7, 0x0b, 'cluster coding unreadable'],
-        [null, undefined, 'cluster coding unreadable'], [7, undefined, null]];
+    var cases = [[7, 0x0b], [null, undefined], [7, undefined]];
     for (var q = 0; q < cases.length; q++) {
         var cq = cases[q], what = cq[0] === null ? 'no coding' : 'coding ' + cq[0] + (cq[1] !== undefined ? ' flags 0x' + cq[1].toString(16) : '');
         noInmem();
         nextStart();
         car.coding(cq[0], cq[1]);
         r = await status();
-        ok(what + ': patchd reports ' + (cq[2] || 'no conflict'), r.state === 'original' && (r.conflict || null) === cq[2], JSON.stringify(r));
+        ok(what + ': patchd reports no conflict', r.state === 'original' && !r.conflict, JSON.stringify(r));
         r = await op({ cmd: 'apply', panel: 'high', mode: 'avb' });
         rc = inmemRecord();
-        /* on trial unless the coding reads another variant */
-        var onTrial = cq[0] !== 9;
-        ok(what + ': CarPlay\'s Patch button patches it in memory, recorded ' + (onTrial ? 'on trial' : 'unproven'), r.carplay === 'deferred' && onDisk().equals(SRCBUF) &&
-            !!rc && rc.enabled === true && rc.proven === false && (rc.trial === true) === onTrial && armed(), JSON.stringify([r, rc]));
+        ok(what + ': CarPlay\'s Patch button patches it in memory, on trial, the coding recorded', r.carplay === 'deferred' && onDisk().equals(SRCBUF) &&
+            !!rc && rc.enabled === true && rc.proven === false && rc.trial === true && armed() && rc.coding === (cq[1] === undefined && cq[0] !== null ? 7 : 'unreadable'), JSON.stringify([r, rc]));
         nextStart();
         r = await status();
-        ok(what + ': after the start it reads patched, the conflict still named', r.state === 'patched' && (r.conflict || null) === cq[2], JSON.stringify(r));
+        ok(what + ': after the start it reads patched, no conflict', r.state === 'patched' && !r.conflict, JSON.stringify(r));
         car.coding(7);
     }
+    car.coding(4);
+    r = await status();
+    ok('recoded 4 under a running patch: patched, with the conflict', r.state === 'patched' && /^not supported on this cluster \(KI_KOMBI_VARIANT 4;/.test(r.conflict || ''), JSON.stringify(r));
+    car.coding(7);
+    for (var cc of [[0, 'not supported on this car (KI_KOMBI_VARIANT 0: no cluster display is coded)'], [9, 'built in on this cluster (KI_KOMBI_VARIANT 9: CarPlay and Android Auto stream the cluster map themselves)'], [10, 'built in on this cluster (KI_KOMBI_VARIANT 10: CarPlay and Android Auto stream the cluster map themselves)'],
+        [4, 'not supported on this cluster (KI_KOMBI_VARIANT 4; the map is made for KI_KOMBI_VARIANT 7)'], [12, 'not supported on this cluster (KI_KOMBI_VARIANT 12; the map is made for KI_KOMBI_VARIANT 7)']]) {
+        noInmem();
+        nextStart();
+        car.coding(cc[0]);
+        r = await status();
+        ok('coding ' + cc[0] + ': patchd reports the coding\'s conflict', r.state === 'original' && r.conflict === cc[1], JSON.stringify(r));
+        r = await op({ cmd: 'apply', panel: 'high', mode: 'avb' });
+        ok('coding ' + cc[0] + ': CarPlay\'s Patch button plans nothing', !inmemRecord() && !armed() && onDisk().equals(SRCBUF), JSON.stringify(r));
+    }
+    car.coding(7);
     noInmem();
     nextStart();
     newCalls();

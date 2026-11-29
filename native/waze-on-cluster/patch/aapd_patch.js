@@ -2,19 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 // Copyright (C) 2026 mlurker@gmail.com
-/* aapd_patch.js — the Android Auto patch: six edits to the Android Auto
- * Projected Daemon (/usr/bin/aapd), its config path and its ready start
- * among them, and the cluster geometry of its aapd.conf (aapd_conf.js),
- * which together make Google Maps send its cluster view to the stream
- * waze-on-cluster shows (PATCH.md "Android Auto"). They are applied in
- * aapd's memory (PATCH.md "In memory"): /usr/bin/aapd and /etc/aapd.conf
- * stay as they ship.
+/* aapd_patch.js — the Android Auto patch: five edits to the Android Auto
+ * Projected Daemon (/usr/bin/aapd), its ready start among them, and the
+ * cluster geometry of a copy of its aapd.conf (aapd_conf.js), which together
+ * make Google Maps send its cluster view to the stream waze-on-cluster shows
+ * (PATCH.md "Android Auto"). They are applied in aapd's memory (PATCH.md
+ * "In memory"): /usr/bin/aapd and /etc/aapd.conf stay as they ship.
  *
  *   gate       `cmp dword [rbx+0x21c],1 ; setbe al` in secondVideoEnabled()
  *              (featureFlag && KombiVariant <= 1): the immediate 1 -> 2.
  *              aapd maps raw KI_KOMBI_VARIANT 9 -> 0, 10 -> 1, 1..8 and
  *              11 -> 2, 0 -> 3, so this admits every raw value of class 2;
- *              the plan refuses unless the coding is 7.
+ *              the plan refuses every readable value but 7 (codingRefusal).
  *   selfstart  onNewNavigationStatus()'s call of setNaviStreamStatus
  *              retargeted to requestStream() (same `this`), and
  *              requestStream()'s opening test, `not streaming && focus mode
@@ -31,19 +30,23 @@
  *   screen     the KombiVariant -> screen-size helper's fall-through: class 2
  *              reads 12.3 as class 0 does, so aapd uses aapd.conf's 12.3
  *              geometry instead of its built-in 800x480 default.
- *   confpath   the path aapd reads its configuration from, /etc/aapd.conf,
- *              made /run/aapd.conf: a copy of aapd.conf with the cluster
- *              geometry, which boot recovery writes there for a start it
- *              arms (inmem.js).
  *
- * The sites are found in each build by aapd_locate.js; a build where any of
- * them is not found is refused, and any build where all are found and
- * verify is planned: no list of builds decides it. `plan` reads aapd on
- * disk, which must be the pristine build (every site stock; a site of a
- * build in SHIPPED must hold its shipped bytes), and aapd.conf, which must
- * have the entries the geometry needs and hold none of
- * our geometries (aapd_conf.js check); it writes the plan libwocpatch.so
- * applies and the copy of aapd.conf the plan points aapd at. `overlay`
+ * The plan also redirects aapd's reads of /etc/aapd.conf to /run/aapd.conf
+ * (REDIRECT): a copy of aapd.conf with the cluster geometry, which boot
+ * recovery writes there for a start it arms (inmem.js). libwocpatch.so
+ * redirects them once it has applied the edits; no site in aapd is needed
+ * for it.
+ *
+ * The sites are found in each build by aapd_locate.js; a build where any
+ * of the four edits' sites is not found is refused, and any build where
+ * they are all found and verify is planned: no list of builds decides it.
+ * A build whose ready start is not found or does not verify is planned
+ * without it, at patch revision 2: the plan writes nothing there. `plan`
+ * reads aapd on
+ * disk, which must be the pristine build (every site stock), and
+ * aapd.conf, which must have the entries the geometry needs and hold none
+ * of our geometries (aapd_conf.js check); it writes the plan libwocpatch.so
+ * applies and the copy of aapd.conf the plan redirects aapd to. `overlay`
  * reads aapd with a plan laid over it. This version writes aapd and
  * aapd.conf only to put back a patch an earlier release wrote into them
  * (`revert`): from backups trusted by the recorded SHA-256, or, without
@@ -77,14 +80,15 @@ var record = require('./patch_record.js');
 var fileMode = require('./file_mode.js');
 
 /* The shipped bytes of builds an earlier release of this tool patched in
- * the file, by GNU build-id (aapd 22.39.3 of MGU P18_23w44.2-1-3), kept only
- * to put such a patch back without its backup and to tell another tool's
- * change at a site of such a build (notPristine): sha256, the shipped
- * file's; stock, the shipped bytes at every offset an earlier release wrote;
- * loads and unloaded, the SHA-256 of each loaded segment of the shipped file
- * and of the bytes none loads (carplay_locate.js loadedParts), which the
- * probe names where a file differs. Whether a build is patched never depends
- * on the rest of the file. */
+ * the file, by GNU build-id (aapd 22.39.3 of MGU P18_23w44.2-1-3). What it
+ * writes or trusts needs the file to be the shipped one, apart from our
+ * edits (putting such a patch back without its backup, boot recovery's
+ * checks); the probe compares any file of the build with it. sha256, the
+ * shipped file's; stock, the shipped
+ * bytes at every offset an earlier release wrote; loads and unloaded, the
+ * SHA-256 of each loaded segment of the shipped file and of the bytes none
+ * loads (carplay_locate.js loadedParts), which the probe names where a file
+ * differs. Whether a build is patched never depends on it. */
 var SHIPPED = {
     /* aapd 22.39.3+gitrAUTOINC+d5a1db18c4-r0 */
     '2dfb9881706bff435b05f621486e8eb8b6c55984': {
@@ -96,10 +100,21 @@ var SHIPPED = {
 };
 
 /* The locator's edits and their names on the status lines: the four an
- * earlier release also wrote to the file, then the config path and the
- * ready start, which only the patch in memory writes. */
+ * earlier release also wrote to the file, then the ready start, which only
+ * the patch in memory writes. */
 var EDITS = [['gate', 'gate'], ['call', 'selfstart call'], ['guard', 'selfstart guard'], ['screen', 'screen']];
-var SITES = EDITS.concat([['confpath', 'confpath'], ['readystart', 'readystart']]);
+var SITES = EDITS.concat([['readystart', 'readystart']]);
+/* The file aapd reads its configuration from, and the copy with the
+ * cluster geometry a start the plan is applied to reads in its place
+ * (inmem.js writes it there when it arms the start). */
+var CONF_STOCK = '/etc/aapd.conf', CONF_RUN = process.env.WOC_AAPD_RUN_CONF || '/run/aapd.conf';
+var REDIRECT = [CONF_STOCK, CONF_RUN];
+/* The record version of a plan this version makes: the redirect needs this
+ * version's libwocpatch.so, so releases that read only versions 1 and 2
+ * arm nothing of it (inmem.js). */
+var RECORD = 3;
+/* A site's name on the status lines and in the plan. */
+function siteName(e) { return e[1].replace(' ', '-'); }
 /* The most bytes aapd may differ in from its backup and still be its build:
  * the edits' bytes (gate 7, call 5, guard 16, screen at most 16), twice
  * over. */
@@ -110,15 +125,13 @@ var SAME_BUILD_MAX_DIFF = 2 * (7 + 5 + 16 + 16);
  * only when this revision is newer than the turned-off one (patchd.js). 2:
  * requestStream goes ahead only while the phone's cluster display is set
  * up. 3: the stream is also asked for when the phone sets the display up
- * (readystart). */
+ * (readystart). A plan without the ready start is revision 2. */
 var PATCH_REV = 3;
 
-/* /dev/shm/rawcodingdata, the coding image CodingShmApp publishes: a 0x2c
- * byte header (flags at 0x28, 0x09 = valid coding) and the blocks. aapd's
- * and carplay's CodingKOMBI_HUD is the 150 bytes at block offset 0x75a;
- * KI_KOMBI_VARIANT is getBits(0, 0x7e, 1) of it. carplay_patch.js reads
- * it through readCoding too. */
-var CODING = { size: 0x1030, flags: 0x28, valid: 0x09, at: 0x2c + 0x75a, mask: 0x7e, shift: 1, want: 7 };
+var coding = require('./coding.js');
+var CODING = coding.CODING;
+var readCoding = coding.readCoding;
+var codingRefusal = coding.codingRefusal;
 
 var hashes = new WeakMap();
 function sha256(buf) {
@@ -129,22 +142,6 @@ function die(msg) { process.stderr.write('error: ' + msg + '\n'); process.exit(1
 function backupPath(t) { return t + '.woc-orig'; }
 function metaPath(t) { return t + '.woc-orig.json'; }
 function readOr(p) { try { return fs.readFileSync(p); } catch (e) { return null; } }
-
-/* {variant} or {err}. */
-function readCoding(p) {
-    var b = readOr(p);
-    if (!b) return { err: p + ' unreadable' };
-    if (b.length !== CODING.size) return { err: p + ' is ' + b.length + ' bytes, not ' + CODING.size };
-    if ((b[CODING.flags] & 0x0f) !== CODING.valid) return { err: 'coding not valid (flags 0x' + b[CODING.flags].toString(16) + ')' };
-    return { variant: (b[CODING.at] & CODING.mask) >> CODING.shift };
-}
-
-/* Why a coding readCoding read ({variant} or {err}) is not the one the
- * patch is made for (KI_KOMBI_VARIANT 7), or null. */
-function codingRefusal(cd) {
-    return cd.err ? 'the cluster coding cannot be read (' + cd.err + ')'
-        : cd.variant !== CODING.want ? 'KI_KOMBI_VARIANT ' + cd.variant + ' is not the supported cluster coding (' + CODING.want + ')' : null;
-}
 
 /* The located binary: { loc, size, sha256, bad: [why an edit is not
  * found] }, once per content. A locator failure is a reason like any
@@ -160,16 +157,7 @@ function classify(buf) {
         }
         if (!loc.elf) bad.push(loc.reason);
         else EDITS.forEach(function (e) { if (!loc[e[0]].ok && bad.indexOf(loc[e[0]].reason) < 0) bad.push(loc[e[0]].reason); });
-        /* inMem: why the patch in memory cannot be planned for it, the
-         * config path and the ready start included */
-        var inMem = bad.slice();
-        if (loc.elf) ['confpath', 'readystart'].forEach(function (k) {
-            var why = !loc[k] ? k + ': not located' : !loc[k].ok ? loc[k].reason : null;
-            if (why && inMem.indexOf(why) < 0) inMem.push(why);
-        });
-        var known = loc.elf && SHIPPED[loc.buildId];
-        classified[h] = { loc: loc, size: buf.length, sha256: h, bad: bad, inMem: inMem,
-            foreign: known ? known.stock.filter(function (s) { return buf.toString('hex', s[0], s[0] + s[1].length / 2) !== s[1]; }).map(function (s) { return s[0]; }) : [] };
+        classified[h] = { loc: loc, size: buf.length, sha256: h, bad: bad };
     }
     return classified[h];
 }
@@ -184,15 +172,13 @@ function sameBuild(a, b) {
         JSON.stringify(regions(a.loc)) === JSON.stringify(regions(b.loc));
 }
 
-/* Why the image is not the pristine build, or null: an edit not found or
- * present, or, for a build in SHIPPED, a site that reads as neither its
- * shipped bytes nor our edit (another tool's change there). Bytes away from
- * the sites do not count: the locator's checks decide. */
+/* Why the image is not the pristine build, or null: an edit site not found
+ * or an edit present. The locator's checks decide; no list of shipped bytes
+ * does. */
 function notPristine(c) {
     if (c.bad.length) return c.bad[0];
     var edited = EDITS.filter(function (e) { return c.loc[e[0]].state !== 'original'; });
-    if (edited.length) return edited.map(function (e) { return e[1]; }).join(', ') + ' edited';
-    return c.foreign.length ? 'neither the shipped bytes nor our edit at ' + c.foreign.map(function (o) { return '0x' + o.toString(16); }).join(', ') : null;
+    return edited.length ? edited.map(function (e) { return e[1]; }).join(', ') + ' edited' : null;
 }
 
 function label(c) {
@@ -212,9 +198,10 @@ function trusted(file) {
 }
 
 function binOther(cur, orig) {
-    if (cur.length !== orig.length) return 'its size differs';
     var a = buildId(cur), b = buildId(orig);
-    if (a && b) return a === b ? null : 'its build-id differs';
+    if (a && b && a !== b) return cpLocate.BUILD_ID_DIFFERS;
+    if (cur.length !== orig.length) return 'its size differs';
+    if (a && b) return null;
     for (var i = 0, n = 0; i < cur.length; i++) if (cur[i] !== orig[i] && ++n > SAME_BUILD_MAX_DIFF) return 'more than ' + SAME_BUILD_MAX_DIFF + ' bytes differ';
     return null;
 }
@@ -345,17 +332,19 @@ function cmdStatus(t) {
     line('coding', cd.err ? 'unreadable (' + cd.err + ')' : 'KI_KOMBI_VARIANT ' + cd.variant);
     var why = notRestorable(us);
     line('restorable', why ? 'no (' + why + ')' : 'yes');
+    /* aapd another build than its backup by its build-id (a car software
+     * update replaced it), and nothing else in the way of a revert */
+    line('replaced', why && us[0].p && us[0].p.other === cpLocate.BUILD_ID_DIFFERS && !(us[1].p && (us[1].p.err || us[1].p.other)) ? 'yes' : 'no');
     line('undo', undoLine(us));
     var modified = !c.bad.length && notPristine(c);
     line('known', c.bad.length ? 'NO — ' + c.bad[0] : modified ? 'yes, modified build (' + modified + ')' : 'yes, pristine ' + label(c));
     SITES.forEach(function (e) {
         var s = c.loc[e[0]];
-        line(e[1].replace(' ', '-'), s && s.ok ? s.state.toUpperCase() : 'UNKNOWN (' + (s ? s.reason : 'not located') + ')');
+        line(siteName(e), s && s.ok ? s.state.toUpperCase() : 'UNKNOWN (' + (s ? s.reason : 'not located') + ')');
     });
     line('geometry', geometryText(us[1].cur, us[1].b));
-    var fo = foreignIn(t);
+    var fo = foreignIn(t, us);
     line('foreign', fo === null ? 'unknown' : fo ? 'yes' : 'no');
-    line('planable', c.inMem.length ? 'no (' + c.inMem.join('; ') + ')' : 'yes');
     line('backup', (bak ? backupPath(t.target) + (bak.err ? ' (' + bak.err + ')' : '') : 'none') +
         (fs.existsSync(backupPath(t.conf)) ? ', ' + backupPath(t.conf) : ''));
 }
@@ -377,9 +366,8 @@ function cmdProbe(t, file) {
     var d = SHIPPED[c.loc.buildId] && cpLocate.partsDiffering(SHIPPED[c.loc.buildId], buf);
     if (d && d.length) line('differs', d.join(', '));
     line('patch-rev', String(PATCH_REV));
-    line('patchable', c.inMem.length ? 'no (' + c.inMem.join('; ') + ')' : 'yes');
     SITES.forEach(function (e) {
-        var s = c.loc[e[0]], k = e[1].replace(' ', '-');
+        var s = c.loc[e[0]], k = siteName(e);
         if (!s || !s.ok) { line(k, 'not found (' + (s ? s.reason : 'not located') + ')'); return; }
         line(k, s.state + ' at 0x' + s.offset.toString(16) + ', ' + s.len + ' bytes: ' + buf.toString('hex', s.offset, s.offset + s.len) +
             ' (stock ' + (s.stock || '?') + ', patched ' + s.patched + ')' + (s.readyFlag !== undefined ? ', ready flag +0x' + s.readyFlag.toString(16) : ''));
@@ -403,6 +391,10 @@ function cmdRevert(t, yes, force, dropBackup) {
     plans.forEach(function (x) {
         if (x.p && x.p.err) { left.push(x.p.err + '; ' + x.file + ' left as it is'); return; }
         if (!x.p || (x.cur && x.p.out.equals(x.cur) && !x.modeBad)) return;
+        /* Another build by its build-id (a car software update replaced
+         * it): with --drop-backup its backup, of a build no longer there,
+         * goes and the file stays. */
+        if (x.p.other && !force && dropBackup && x.p.other === cpLocate.BUILD_ID_DIFFERS) { process.stdout.write(x.file + ' is another build than its backup (' + x.p.other + '); left as it is\n'); return; }
         if (x.p.other && !force) { left.push(x.file + ' is another build than its backup (' + x.p.other + '); left as it is (--force overwrites it)'); return; }
         if (!yes) die('pass --yes to proceed');
         /* At its original already: only the mode and owner. */
@@ -437,10 +429,13 @@ function cmdRevert(t, yes, force, dropBackup) {
  * patches. */
 function plans() { return require('./carplay_patch.js'); }
 
-/* The plan's regions of the classified image `c` ([[offset, length]]) and
- * their names. */
-function planRegions(c) { return SITES.map(function (e) { return [c.loc[e[0]].offset, c.loc[e[0]].len]; }); }
-var PLAN_NAMES = ['gate', 'selfstart-call', 'selfstart-guard', 'screen', 'confpath', 'readystart'];
+/* The sites the plan of the classified image `c` edits: every site, the
+ * ready start where the locator finds and verifies it (readyStart). */
+function readyStart(c) { return !!c.loc.readystart && c.loc.readystart.ok; }
+function planSites(c) { return SITES.filter(function (e) { return e[0] !== 'readystart' || readyStart(c); }); }
+/* The plan's regions of `c` ([[offset, length]]) and their names. */
+function planRegions(c) { return planSites(c).map(function (e) { return [c.loc[e[0]].offset, c.loc[e[0]].len]; }); }
+function planNames(c) { return planSites(c).map(siteName); }
 
 function writeFileWhole(file, data) {
     var tmp = file + '.tmp';
@@ -452,13 +447,14 @@ function writeFileWhole(file, data) {
 
 /* `plan`: the patch, as a plan for libwocpatch.so, made from aapd on disk,
  * which must be the pristine build (it is what the process maps), and the
- * copy of aapd.conf with the cluster geometry the plan's config path points
- * aapd at, made from /etc/aapd.conf, which must hold none of our
- * geometries. Neither file is written. Checks: the head unit, the coding,
- * the locator (every site found and verified, on any build), aapd.conf.
- * Writes the plan to `outFile` and the copy to `confOut`, each by rename,
- * and prints one JSON line: build, version, sha256, size, edits, coding, writes
- * ({dpi, card, crop}), planSha256, rev, copies ({conf: the copy's SHA-256}),
+ * copy of aapd.conf with the cluster geometry the plan redirects aapd's
+ * reads of /etc/aapd.conf to, made from /etc/aapd.conf, which must hold
+ * none of our geometries. Neither file is written. Checks: the head unit,
+ * the coding, the locator (every edit's site found and verified, on any
+ * build), aapd.conf. Writes the plan to `outFile` and the copy to
+ * `confOut`, each by rename, and prints one JSON line: build, version,
+ * sha256, size, edits, coding, writes ({dpi, card, crop}), planSha256, rev,
+ * record (the record version, RECORD), copies ({conf: the copy's SHA-256}),
  * inputs ({conf: aapd.conf's SHA-256}). */
 function cmdPlan(t, dpi, card, outFile, confOut) {
     var hu = headUnit.refused();
@@ -466,25 +462,25 @@ function cmdPlan(t, dpi, card, outFile, confOut) {
     if (!outFile || !confOut) die('plan needs --out <file> and --conf-out <file>');
     if (conf.DENSITIES.indexOf(dpi) < 0) die('--dpi must be ' + conf.DENSITY_MIN + '-' + conf.DENSITY_MAX + ' in steps of ' + conf.DENSITY_STEP);
     if (conf.CARDS.indexOf(card) < 0) die('--card must be ' + conf.CARDS.join(' or '));
-    var codingWhy = codingRefusal(readCoding(t.coding));
+    var cd = readCoding(t.coding), codingWhy = codingRefusal(cd);
     if (codingWhy) die('refusing: ' + codingWhy);
     var buf = readOr(t.target);
     if (!buf) die('cannot read ' + t.target);
     var c = classify(buf);
-    if (c.inMem.length) die('refusing: ' + c.inMem.join('; '));
-    var why = notPristine(c) || ['confpath', 'readystart'].filter(function (k) { return c.loc[k].state !== 'original'; }).map(function (k) { return k + ' edited'; })[0] || null;
+    if (c.bad.length) die('refusing: ' + c.bad.join('; '));
+    var why = notPristine(c) || (readyStart(c) && c.loc.readystart.state !== 'original' ? 'readystart edited' : null);
     if (why) die('in memory needs the pristine build on disk: ' + why);
     var text = readOr(t.conf);
     if (!text) die('cannot read ' + t.conf);
     var confWhy = confNotOriginal(text.toString('utf8'));
     if (confWhy) die('refusing: ' + t.conf + ': ' + confWhy);
-    var out = Buffer.from(buf);
-    SITES.forEach(function (e) { Buffer.from(c.loc[e[0]].patched, 'hex').copy(out, c.loc[e[0]].offset); });
+    var out = Buffer.from(buf), sites = planSites(c);
+    sites.forEach(function (e) { Buffer.from(c.loc[e[0]].patched, 'hex').copy(out, c.loc[e[0]].offset); });
     var oc = classify(out);
-    if (!sameBuild(c, oc) || ['confpath', 'readystart'].some(function (k) { return oc.loc[k].offset !== c.loc[k].offset; }) ||
-        SITES.some(function (e) { return !oc.loc[e[0]].ok || oc.loc[e[0]].state !== 'patched'; }))
+    if (!sameBuild(c, oc) || sites.some(function (e) { return e[0] === 'readystart' ? oc.loc[e[0]].offset !== c.loc[e[0]].offset : false; }) ||
+        sites.some(function (e) { return !oc.loc[e[0]].ok || oc.loc[e[0]].state !== 'patched'; }))
         die('refusing: the edited image does not verify');
-    var p = plans().planOf(buf, out, planRegions(c), PLAN_NAMES, c.loc.buildId);
+    var p = plans().planOf(buf, out, planRegions(c), planNames(c), c.loc.buildId, [REDIRECT]);
     if (p.err) die('refusing: ' + p.err);
     var o = plans().overlay(buf, p.text);
     if (o.err || !o.buf.equals(out)) die('refusing: the plan does not reproduce the edited image (' + (o.err || 'bytes differ') + ')');
@@ -493,26 +489,34 @@ function cmdPlan(t, dpi, card, outFile, confOut) {
     writeFileWhole(confOut, copy);
     writeFileWhole(outFile, p.text);
     process.stdout.write(JSON.stringify({ build: c.loc.buildId, version: c.loc.version ? 'aapd ' + c.loc.version : label(c), sha256: c.sha256, size: buf.length, edits: p.edits,
-        coding: 'ok', writes: { dpi: dpi, card: card, crop: conf.srcCrop(card, dpi) },
-        planSha256: sha256(Buffer.from(p.text)), rev: PATCH_REV, copies: { conf: sha256(copy) }, inputs: { conf: sha256(text) } }) + '\n');
+        coding: cd.err ? 'unreadable' : 'ok', variant: cd.err ? null : cd.variant, writes: { dpi: dpi, card: card, crop: conf.srcCrop(card, dpi) },
+        planSha256: sha256(Buffer.from(p.text)), rev: readyStart(c) ? PATCH_REV : 2, record: RECORD, copies: { conf: sha256(copy) }, inputs: { conf: sha256(text) } }) + '\n');
 }
 
 /* `overlay`: the edit lines of `status` for aapd with the plan laid over it
- * (what a process the plan was applied to runs), `geometry:` the copy of
- * aapd.conf it reads (`confCopy`) against /etc/aapd.conf, then `overlay:
- * ok` or `overlay: NO — why`. Read-only. */
+ * (what a process the plan was applied to runs), `redirect:` how it reads
+ * the copy of aapd.conf (REDIRECTED: the plan's redirect; PATCHED: an
+ * earlier release's plan, which wrote the copy's path over the stock one
+ * with an edit named confpath), `geometry:` that copy (`confCopy`) against
+ * /etc/aapd.conf, then `overlay: ok` or `overlay: NO — why`. Read-only. */
 function cmdOverlay(t, planFile, confCopy) {
     var buf = readOr(t.target), text;
     if (!buf) { line('overlay', 'NO — cannot read ' + t.target); return; }
     try { text = fs.readFileSync(planFile, 'utf8'); } catch (e) { line('overlay', 'NO — ' + e.message); return; }
     var o = plans().overlay(buf, text);
     if (o.err) { line('overlay', 'NO — ' + o.err); return; }
-    var c = classify(o.buf), bad = [];
+    var c = classify(o.buf), bad = [], planned = o.edits.indexOf('readystart') >= 0;
     SITES.forEach(function (e) {
         var x = c.loc[e[0]];
-        line(e[1].replace(' ', '-'), x && x.ok ? x.state.toUpperCase() : 'UNKNOWN (' + (x ? x.reason : 'not located') + ')');
+        /* a plan without the ready start, for a build where it is not found */
+        if (e[0] === 'readystart' && !planned && !(x && x.ok)) { line('readystart', 'NOT APPLIED (' + (x ? x.reason : 'not located') + ')'); return; }
+        line(siteName(e), x && x.ok ? x.state.toUpperCase() : 'UNKNOWN (' + (x ? x.reason : 'not located') + ')');
         if (!x || !x.ok || x.state !== 'patched') bad.push(e[1] + ' not patched');
     });
+    var redirected = (o.redirects || []).some(function (r) { return r[0] === REDIRECT[0] && r[1] === REDIRECT[1]; });
+    var conf0 = redirected ? 'REDIRECTED (' + REDIRECT.join(' -> ') + ')' : o.edits.indexOf('confpath') >= 0 ? 'PATCHED (confpath)' : 'NONE';
+    line('redirect', conf0);
+    if (conf0 === 'NONE') bad.push('aapd does not read the copy of aapd.conf');
     var orig = readOr(t.conf), copy = confCopy ? readOr(confCopy) : null, g = orig && copy ? conf.edited(orig.toString('utf8'), copy.toString('utf8')) : null;
     line('geometry', !copy ? 'MISSING' : g ? 'PATCHED (' + g.dpi + ' dpi, card ' + g.card + ', crop ' + conf.srcCrop(g.card, g.dpi) + ')' : 'UNKNOWN (not our edit of ' + t.conf + ')');
     if (!g) bad.push('the copy of aapd.conf is not our edit of ' + t.conf);
@@ -525,9 +529,9 @@ function cmdOverlay(t, planFile, confCopy) {
  * true, false, or null when that cannot be told (status prints it as
  * `foreign:`). A file with nothing of ours in it is not ours to compare:
  * false. */
-function foreignIn(t) {
+function foreignIn(t, preUs) {
     var us;
-    try { us = undos(t); } catch (e) { return null; }
+    try { us = preUs || undos(t); } catch (e) { return null; }
     var bin = us[0], cf = us[1], out = [];
     /* aapd: the original of its build, and our edit regions in it */
     (function () {
@@ -537,12 +541,14 @@ function foreignIn(t) {
         if (binOther(bin.cur, orig)) { out.push(null); return; }
         var oc = classify(orig);
         if (oc.bad.length) { out.push(null); return; }
-        var rs = regions(oc.loc);
-        for (var i = 0; i < orig.length; i++) {
-            if (bin.cur[i] === orig[i]) continue;
-            if (!rs.some(function (r) { return i >= r[0] && i < r[0] + r[1]; })) { out.push(true); return; }
+        var rs = regions(oc.loc).slice().sort(function (a, b) { return a[0] - b[0]; }), pos = 0, diff = false;
+        for (var i = 0; i < rs.length; i++) {
+            var s = Math.min(rs[i][0], orig.length), e = Math.min(rs[i][0] + rs[i][1], orig.length);
+            if (s > pos && !bin.cur.slice(pos, s).equals(orig.slice(pos, s))) { diff = true; break; }
+            if (e > pos) pos = e;
         }
-        out.push(false);
+        if (!diff && pos < orig.length && !bin.cur.slice(pos).equals(orig.slice(pos))) diff = true;
+        out.push(diff);
     })();
     /* aapd.conf: its original, or exactly one of our geometries of it */
     (function () {
@@ -574,7 +580,7 @@ function main() {
     else { process.stderr.write('usage: aapd_patch.js status|probe [<file>]|plan|overlay|revert [--target <aapd>] [--conf <aapd.conf>] [--coding <shm>] [--dpi <n>] [--card shown|hidden] [--out <plan>] [--conf-out <copy>] [--plan <plan>] [--conf-copy <copy>] [--yes] [--force] [--drop-backup]\n'); process.exit(2); }
 }
 
-module.exports = { CODING: CODING, SHIPPED: SHIPPED, PATCH_REV: PATCH_REV, trusted: trusted, binOther: binOther, readCoding: readCoding, codingRefusal: codingRefusal,
+module.exports = { CODING: CODING, SHIPPED: SHIPPED, PATCH_REV: PATCH_REV, REDIRECT: REDIRECT, RECORD: RECORD, trusted: trusted, binOther: binOther, readCoding: readCoding, codingRefusal: codingRefusal,
     foreignIn: foreignIn };
 
 if (require.main === module) main();

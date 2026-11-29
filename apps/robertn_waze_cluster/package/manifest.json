@@ -71,7 +71,10 @@
     "de.bmw.infotainment.navigation.guiding.GuidanceEventList": "*",
     "de.bmw.infotainment.personalization.SessionManager": {
       "instances": "*",
-      "attributes": "*"
+      "attributes": "*",
+      "broadcasts": [
+        "currentUserOnChange"
+      ]
     }
   },
   "services": {
