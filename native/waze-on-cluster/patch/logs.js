@@ -9,6 +9,7 @@
  *
  * Socket (newline-delimited JSON):
  *   app -> logs   {"cmd":"save"}
+ *   capture -> logs {"cmd":"save","afterCapture":true}  (queued if a save is busy or too recent)
  *   logs -> app   {"ev":"state","url":"http://<address>:8475/<token>/"|null,"saving":bool,
  *                  "error":null|"no-space"|"too-large"|"failed","saved":"<name>"|null,
  *                  "archives":[{"name","size","mtime"}]}   (newest first)
@@ -292,7 +293,7 @@ Web.prototype.handle = function (req, res) {
 
 function main() {
     var clients = new Set(), saving = false, error = null, saved = null, lastSave = 0, lastAttempt = -Infinity;
-    var idleSince = null;
+    var idleSince = null, captureSavePending = false;
     var newest = archives(DIR)[0];
     if (newest && newest.mtime <= Date.now() && Date.now() - newest.mtime < AFTER_SAVE_MS) lastSave = newest.mtime;
     prune(DIR, null, false);
@@ -315,6 +316,7 @@ function main() {
     function save() {
         if (saving || Date.now() - lastAttempt < SAVE_GAP_MS) return;
         lastAttempt = Date.now();
+        captureSavePending = false;
         saving = true;
         error = null;
         broadcast();
@@ -354,7 +356,10 @@ function main() {
                 buf = buf.slice(i + 1);
                 var msg = null;
                 try { msg = JSON.parse(line); } catch (e) { /* not a request */ }
-                if (msg && msg.cmd === 'save') save();
+                if (msg && msg.cmd === 'save') {
+                    if (msg.afterCapture === true) captureSavePending = true;
+                    save();
+                }
             }
         });
         sock.on('error', function () { /* close follows */ });
@@ -375,7 +380,8 @@ function main() {
     }
     function tick() {
         var now = Date.now();
-        if (clients.size || saving || (lastSave && now - lastSave < AFTER_SAVE_MS)) { idleSince = null; return; }
+        if (captureSavePending) save();
+        if (clients.size || saving || captureSavePending || (lastSave && now - lastSave < AFTER_SAVE_MS)) { idleSince = null; return; }
         if (idleSince === null) idleSince = now;
         if (now - idleSince >= IDLE_MS) quit();
     }

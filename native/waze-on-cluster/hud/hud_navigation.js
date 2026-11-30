@@ -175,6 +175,17 @@
         // 如果整行都没有方向，让另一路导航继续补齐。部分车道没有方向时仍保留它的占位。
         return lanes.some(function(lane) { return lane.directions.length > 0; }) ? lanes : [];
     }
+    function bmwTurn(kind, event) {
+        if (kind === 'roundabout') return 'roundabout';
+        if (kind === 'destinationManeuver') return 'arrive';
+        var turn = BMW_DIRECTIONS[enumName(event.direction)];
+        if (kind === 'branch') return BMW_BRANCH[enumName(event.branchType)] || turn;
+        if (kind === 'laneChange') {
+            var side = enumName(event.changeSide);
+            if (side === 'LEFT' || side === 'RIGHT') return 'merge_' + side.toLowerCase();
+        }
+        return turn;
+    }
     function fromBmw(reply, laneInfo) {
         var views = reply && reply.viewContent;
         var currentDistances = reply && (reply.currentDistances || (views && views.currentDistances));
@@ -221,7 +232,7 @@
             laneInfo.eligible = laneEvents.length;
             laneInfo.matched = 0;
         }
-        var nextTurn = null, passive = null, destination = null, event, kind;
+        var nextTurn = null, withoutDirection = null, passive = null, destination = null, event, kind;
         for (var i = 0; i < (events || []).length; i++) {
             var union = events[i];
             kind = union.type;
@@ -235,11 +246,15 @@
                 if (!destination) destination = { kind: kind, event: event };
             } else if (kind === 'passiveManeuver') {
                 if (!passive) passive = { kind: kind, event: event };
-            } else if (!nextTurn) {
-                nextTurn = { kind: kind, event: event };
+            } else if (bmwTurn(kind, event)) {
+                if (!nextTurn) nextTurn = { kind: kind, event: event };
+            } else if (!withoutDirection) {
+                withoutDirection = { kind: kind, event: event };
             }
         }
-        var selected = nextTurn || destination || passive;
+        // 无方向的路口不能盖掉有效转向。只在没有有效转向时用终点旗替代空箭头。
+        var finalDestination = destination && destination.event.isCheckeredFlag !== false ? destination : null;
+        var selected = nextTurn || finalDestination || withoutDirection || destination || passive;
         if (selected) {
             kind = selected.kind;
             event = selected.event;
@@ -257,14 +272,7 @@
                 laneInfo.matched = matchingLanes.length;
                 if (isFinite(closestGapM)) laneInfo.closestGapM = closestGapM;
             }
-            var turn = BMW_DIRECTIONS[enumName(event.direction)];
-            if (kind === 'roundabout') turn = 'roundabout';
-            else if (kind === 'destinationManeuver') turn = 'arrive';
-            else if (kind === 'branch') turn = BMW_BRANCH[enumName(event.branchType)] || turn;
-            else if (kind === 'laneChange') {
-                var side = enumName(event.changeSide);
-                if (side === 'LEFT' || side === 'RIGHT') turn = 'merge_' + side.toLowerCase();
-            }
+            var turn = bmwTurn(kind, event);
             var speedLimit = bmwSpeedLimit(event);
             var uid = typeof event.uid === 'string' ? event.uid :
                 Number.isSafeInteger(event.uid) && event.uid > 0 ? String(event.uid) : '';

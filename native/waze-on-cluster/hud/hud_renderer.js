@@ -168,7 +168,7 @@
     var MAIN_ARROW_GRADIENT = { top: WHITE, mid: [235, 246, 255], bottom: [142, 174, 202], tailAlpha: 0.78 };
     function mainArrow(s, state, x, y, w, h) {
         s.turnArrow(arrows.keyFor(state.direction), null, x, y, w, h, MAIN_ARROW_GRADIENT);
-        if (state.roundaboutExit === null) return;
+        if (state.roundaboutExit === null || state.roundaboutExit > 9) return;
         var number = String(state.roundaboutExit);
         // 环岛圆环在 64×64 视图中的实际圆心为 (26-3.5, 30-7.0) = (22.5, 23.0)，内径 14（r=12, stroke=10）。
         // 把出口数字按字形墨迹正居中画在环岛圆孔内，不再额外叠右下角小圈。
@@ -176,7 +176,7 @@
         var vx = x + (w - 64 * scale) / 2, vy = y + (h - 64 * scale) / 2;
         var cx = vx + 22.5 * scale, cy = vy + 23.0 * scale;
         var innerD = 14 * scale;
-        var size = innerD * (number.length > 1 ? 0.58 : 0.84);
+        var size = innerD * 0.84;
         var width = s.measure(number, size);
         var bounds = Array.from(number).reduce(function(b, ch) {
             var glyph = s.font && s.font.glyph(ch);
@@ -888,9 +888,22 @@
         var dfs = 1 + (fs - 1) * 0.5;
         if (state.state === 'inactive') return s.pixels;
         if (state.state === 'cruising') return renderCruise(s, state, fs, style);
-        if (state.state === 'rerouting' || state.state === 'arrived') {
+        if (state.state === 'rerouting') {
             if (validationLabel) s.text(validationLabel, safeX(0), safeY(-18), safeFont(12), [255, 196, 64], safeW(453));
-            s.text(state.state === 'rerouting' ? '正在重新规划路线' : '已到达目的地', safeX(0), safeY(86), safeFont(20 * fs), WHITE, safeW(453));
+            s.text('正在重新规划路线', safeX(0), safeY(86), safeFont(20 * fs), WHITE, safeW(453));
+            return s.pixels;
+        }
+        if (state.state === 'arrived') {
+            if (validationLabel) s.text(validationLabel, safeX(0), safeY(-18), safeFont(12), [255, 196, 64], safeW(453));
+            mainArrowFilled(s, { direction: 'arrive', roundaboutExit: null }, safeX(22), safeY(52), safeW(92), safeH(92));
+            var sub = state.nextRoad || state.instruction;
+            var titleSize = safeFont(28 * fs);
+            if (sub) {
+                s.text('已到达目的地', safeX(132), safeY(62), titleSize, WHITE, safeW(308), true);
+                s.text(sub, safeX(132), safeY(108), safeFont(18 * fs), [170, 178, 188], safeW(308));
+            } else {
+                s.text('已到达目的地', safeX(132), centeredTextY(s, '已到达目的地', 98, titleSize), titleSize, WHITE, safeW(308), true);
+            }
             return s.pixels;
         }
         if (style === 2) return renderStyle2(s, state, validationLabel, fs, dfs);

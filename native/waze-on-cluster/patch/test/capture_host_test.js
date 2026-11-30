@@ -221,6 +221,41 @@ function pcmd(cmd, ev) {
     ok('patchd: SIGTERM restores the open capture, then patchd exits 0', r.code === 0 && state().state === 'closed' &&
         modes[modes.length - 1] === 2 && !tcpOpen(), JSON.stringify(r) + ' ' + JSON.stringify(state()) + ' ' + p.out.slice(-300));
 
+    /* A capture expires while no app is connected. Run the real logs socket
+     * service with a fixture collector, including a recent manual save. */
+    var savedDir = path.join(dir, 'saved'), logsSock = path.join(dir, 'logs.sock');
+    var collect = path.join(BIN, 'collect-logs'), df = path.join(BIN, 'df');
+    fs.mkdirSync(savedDir);
+    fs.writeFileSync(collect, 'n=woc-logs-$(date -u +%Y%m%dT%H%M%SZ).tar.gz\n' +
+        'printf test > "$2/$n" && echo "$2/$n"\n');
+    fs.writeFileSync(df, '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\n' +
+        '/dev/test 1000000 1 999999 1%% /var/opt\n"\n', { mode: 0o755 });
+    var logsProc = spawn([path.join(__dirname, '..', 'logs.js')], Object.assign({}, ENV, {
+        WOC_LOGS_SOCK: logsSock, WOC_LOGS_DIR: savedDir, WOC_LOGS_COLLECT: collect, WOC_LOGS_DF: df,
+        WOC_LOGS_IFACE: 'no-such-interface', WOC_LOGS_SAVE_GAP_MS: '3000'
+    }));
+    p = spawn([PATCHD, '--dlt-capture'], Object.assign({}, PENV, { WOC_CAPTURE_MS: '1000', WOC_LOGS_SOCK: logsSock }));
+    await until(async function () { return fs.existsSync(logsSock) && !!(await command('status')); });
+    ok('手动停止的捕捉能正常恢复 DLT', await openCapture(command) && !!(await pcmd('capture-stop', 'capture-reply')) &&
+        await until(function () { return state().state === 'closed' && !tcpOpen(); }));
+    await sleep(1100);
+    ok('手动停止不会自动保存', fs.readdirSync(savedDir).length === 0);
+    var manual = net.connect(logsSock);
+    manual.on('error', function () {});
+    manual.on('connect', function () { manual.end('{"cmd":"save"}\n'); });
+    manual.resume();
+    ok('手动保存生成第一份归档', await until(function () { return /logs: saved /.test(logsProc.out); }), logsProc.out);
+    trace(2);
+    rep = await pcmd('capture-start', 'capture-reply');
+    ok('应用断开后捕捉到时停止并恢复 DLT', !!rep && await until(function () { return state().state === 'open'; }) &&
+        await until(function () { return state().state === 'closed' && !tcpOpen(); }));
+    ok('到时自动保存会等手动保存的间隔，之后只再生成一份归档',
+        await until(function () { return (logsProc.out.match(/logs: saved /g) || []).length === 2; }) &&
+        fs.readdirSync(savedDir).filter(function (n) { return /\.tar\.gz$/.test(n); }).length === 2 &&
+        (p.out.match(/requesting automatic log save/g) || []).length === 1, logsProc.out + p.out.slice(-400));
+    p.kill('SIGTERM'); await p.done;
+    logsProc.kill('SIGTERM'); await logsProc.done;
+
     /* 8. The unit's ExecStopPost (its command with this test's paths):
      * restores a capture left open (patchd SIGKILLed), unless the earlier
      * capture unit is installed. */

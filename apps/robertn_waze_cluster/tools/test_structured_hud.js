@@ -818,13 +818,40 @@ async function main() {
     assert.strictEqual(nav.fromBmw({ currentDistances: { carDistanceToFinalDestination: 3617 },
         events: [{ intersection: { direction: 'LEFT' } }, limit] }).speedLimitKmh, null, '前方限速不能冒充当前位置限速');
     const noExit = { ...roundabout, roundaboutExit: null };
-    const alternateExit = { ...roundabout, roundaboutExit: 2 };
+    const alternateExit = { ...roundabout, roundaboutExit: 9 };
     for (let style = 1; style <= 3; style++) {
         const frame = Buffer.from(renderer.render(roundabout, laneFont, null, 0, style));
         assert(!frame.equals(Buffer.from(renderer.render(noExit, laneFont, null, 0, style))), '环岛有有效出口时显示圈号');
         assert(!frame.equals(Buffer.from(renderer.render(alternateExit, laneFont, null, 0, style))), '圈号数字随出口变化');
+        assert(Buffer.from(renderer.render({ ...roundabout, roundaboutExit: 10 }, laneFont, null, 0, style))
+            .equals(Buffer.from(renderer.render(noExit, laneFont, null, 0, style))), '超出 1–9 时保留环岛箭头，省略编号');
         assert(Buffer.from(renderer.render({ ...roundabout, direction: 'left' }, laneFont, null, 0, style))
             .equals(Buffer.from(renderer.render({ ...noExit, direction: 'left' }, laneFont, null, 0, style))), '普通转向不显示环岛圈号');
+    }
+    // 回归：arrived 状态应绘制到达方格旗，且无方向 intersection 与 destinationManeuver 同时存在时应选出 arrive。
+    {
+        const arrivedPx = renderer.render({ state: 'arrived', nextRoad: '科技园路' }, laneFont, null, 100, 3);
+        let flagPixels = 0;
+        for (let y = 150; y < 320; y++) for (let x = 35; x < 210; x++) {
+            if (arrivedPx[(y * 800 + x) * 4 + 3] > 200) flagPixels++;
+        }
+        assert(flagPixels > 1200, 'arrived 状态应在左侧画出到达方格旗');
+        const arriveFallback = nav.fromBmw({ events: [
+            { intersection: { direction: { name: 'NONE' }, formattedDistance: { distance: '20', unit: { name: 'METER' } } } },
+            { destinationManeuver: { direction: { name: 'NONE' }, formattedDistance: { distance: '20', unit: { name: 'METER' } }, isCheckeredFlag: true } }
+        ] });
+        assert.strictEqual(arriveFallback.direction, 'arrive', '空方向 intersection 不应盖掉 destinationManeuver 的方格旗');
+        const events = [
+            { intersection: { direction: 'NONE' } },
+            { destinationManeuver: { isCheckeredFlag: true } },
+            { roundabout: { exitNumber: 9 } }
+        ];
+        assert.strictEqual(nav.fromBmw({ events }).roundaboutExit, 9, '空方向事件不能让终点旗盖掉后续有效环岛');
+        assert.strictEqual(nav.fromBmw({ events: [{ branch: { branchType: 'NONE' } }, events[1]] }).direction, 'arrive',
+            '无有效方向的分岔也应允许终点旗显示');
+        const waypoint = { destinationManeuver: { isCheckeredFlag: false } };
+        assert.strictEqual(nav.fromBmw({ events: [events[0], waypoint] }).direction, null,
+            '非终点事件不能抢占空方向路口的显示');
     }
 
 

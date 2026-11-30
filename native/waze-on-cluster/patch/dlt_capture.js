@@ -9,6 +9,7 @@ var path = require('path');
 var DIR = process.env.WOC_CAPTURE_DIR || '/run/woc-dlt-capture';
 // dlt-daemon's compiled-in default; /etc/dlt.conf leaves ControlSocketPath unset.
 var CTRL = process.env.WOC_DLT_SOCKET || '/run/dlt-files/dlt-ctrl.sock';
+var LOGS_SOCK = process.env.WOC_LOGS_SOCK || '/dev/shm/waze-on-cluster/logs.sock';
 var PORT = Number(process.env.WOC_DLT_PORT || 3490);
 var TRACE = process.env.WOC_TRACE_DIR || '/run/logntrace';
 var TIMEOUT = 2000;
@@ -313,9 +314,21 @@ async function restore() {
  * capture this holder opened (with no holder, any capture), then cb(err).
  * ownsSocket: whether control.sock is still the service's socket (null
  * while it is not listening). */
+function saveCaptureLogs(log) {
+    var socket = net.connect(LOGS_SOCK);
+    socket.setTimeout(5000, function () { socket.destroy(new Error('logs service timed out')); });
+    socket.on('error', function (err) { log('dlt-capture: could not request automatic log save: ' + err.message); });
+    socket.on('connect', function () {
+        log('dlt-capture: capture expired, requesting automatic log save');
+        socket.end('{"cmd":"save","afterCapture":true}\n');
+    });
+    socket.resume();
+}
+
 var binds = 0;
-function serve(fault, holder, up) {
+function serve(fault, holder, up, log) {
     var state = null, busy = false, timer = null, stopping = false, server = null, retry = null;
+    var saveOnClose = false;
     var down = false, running = 0, idle = [], stopped = null, sock = path.join(DIR, 'control.sock'), ino = null;
     function own() { try { return ino !== null && fs.statSync(sock).ino === ino; } catch (e) { return false; } }
     function end(err) {
@@ -337,7 +350,11 @@ function serve(fault, holder, up) {
     }
     function settled() { if (--running === 0) idle.splice(0).forEach(function (f) { f(); }); }
     function whenIdle(f) { if (running) idle.push(f); else f(); }
-    function closeLater() { if (!down) step(close); }
+    function closeLater(expired) {
+        if (down) return;
+        if (expired) saveOnClose = true;
+        step(close);
+    }
     step(async function () {
         secureDir();
         state = await restoreOnce();
@@ -390,7 +407,7 @@ function serve(fault, holder, up) {
             if (holder) state.holder = holder;
             // Record ownership before a change can reach the daemon.
             writeState(state);
-            timer = setTimeout(closeLater, DURATION);
+            timer = setTimeout(function () { closeLater(true); }, DURATION);
             if (state.restore_level !== null) await setLevel(LEVEL);
             await setMode(1);
             if (!(await listening())) throw new Error('DLT acknowledged ON but listener did not open');
@@ -399,6 +416,7 @@ function serve(fault, holder, up) {
         } catch (err) {
             clearTimeout(timer);
             timer = null;
+            saveOnClose = false;
             state.error = err.message;
             if (state.owned) {
                 var openingError = err.message;
@@ -416,6 +434,11 @@ function serve(fault, holder, up) {
         state = await restoreOnce();
         busy = false;
         stopping = false;
+        // 恢复失败时留给下一次恢复重试，成功关闭后只归档一次。
+        if (saveOnClose && !state.owned) {
+            saveOnClose = false;
+            saveCaptureLogs(log || console.log);
+        }
     }
     return {
         ownsSocket: function () { return ino === null ? null : own(); },
@@ -465,7 +488,7 @@ function host(log) {
                 if (part === me) part = null;
                 if (!quit) timer = setTimeout(start, wait);
             });
-        }, holder, function () { upAt = Date.now(); });
+        }, holder, function () { upAt = Date.now(); }, log);
     }
     start();
     return {
