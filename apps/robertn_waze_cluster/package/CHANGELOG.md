@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+打开日志页面时再准备二维码，未登录驾驶员时降低轮询频率。
+
 ## 0.6.38
 
 应用读取导航时，无方向的路口不会盖住有效转向或终点方格旗。
@@ -109,6 +111,9 @@
 普通 HUD 地图支持边缘羽化，默认关闭，可选轻度、中度和强度，并随驾驶员设置保存。
 
 HUD 简洁模式在左上角显示已确认的红绿灯倒计时，在左下角显示有数据的限速。停车验证增加三个场景。
+## 0.6.20
+
+The app opens faster and uses less background CPU and memory by preparing the Logs QR code only when Logs is opened and backing off driver-profile checks when no user is signed in.
 
 ## 0.6.19
 

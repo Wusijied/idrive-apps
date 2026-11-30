@@ -127,9 +127,13 @@ test-x86:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s BUILD=$(BUILD)/x86 CR=/cr CXX=g++ JOBS=$(JOBS) test-x86-in-docker
 
+UNIT_CV_PRELOAD = /usr/local/lib/libunit_cv_monotonic.so
+
 test-x86-in-docker:
+	@grep -rnE '(->|\.)(wait_for|wait_until)[[:space:]]*\(' src; [ $$? -eq 1 ] || { \
+		echo "FAIL: std::condition_variable timed waits hang on iDrive 7 (CLOCK_MONOTONIC libstdc++)" >&2; exit 1; }
 	$(MAKE) -j$(JOBS) test-bin
-	$(MAKE) -j1 test-cpp
+	LD_PRELOAD=$(UNIT_CV_PRELOAD) $(MAKE) test-cpp
 
 test-firmware:
 	@test -n "$(ROOTFS)" || { echo "set ROOTFS (a copy of the unit's root file system)"; exit 2; }
@@ -256,8 +260,8 @@ target-in-docker: $(T)/waze-on-cluster $(T)/woc-guidance $(T)/libwocpatch.so
 # The in-memory carplay patch (preload/wocpatch.c, PATCH.md "In memory"):
 # C, no C++ runtime, libc and libdl only; exports only the open functions its
 # redirects take.
-PRELOAD_FLAGS = -std=gnu99 -O2 -g -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2
-PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined
+PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
+PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
 # dlsym (the redirects' next open functions) is in libdl on glibc 2.27
 PRELOAD_LIBS = -ldl
 
@@ -318,20 +322,25 @@ STUBS = $(T)/stub/libmfxhw64.so $(T)/stub/libva.so.1 $(T)/stub/libva-drm.so.1 \
         $(T)/stub/libias-media_transport-avb_ufipc_bridge.so.1
 
 # Each source compiles once, in parallel, with its header dependencies.
-WOC_FLAGS = $(CXXFLAGS) -g0 $(CPPFLAGS) -DWOC_VERSION='"$(VERSION)"' -pthread
+WOC_FLAGS = $(filter-out -g -O2,$(CXXFLAGS)) -g0 -O3 -msse4.2 -mpopcnt -mtune=intel -fvisibility=hidden -ffunction-sections -fdata-sections -flto $(CPPFLAGS) -pthread
+WOC_LINK  = -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -Wl,--gc-sections -Wl,--as-needed
 
-$(T)/obj/cr/%.o: $(CR)/%.cpp component.json
+$(T)/obj/src/main.o $(T)/obj/src/refused.o: $(T)/obj/%.o: %.cpp component.json
+	@mkdir -p $(@D)
+	g++ $(WOC_FLAGS) -DWOC_VERSION='"$(VERSION)"' -MD -MP -c -o $@ $<
+
+$(T)/obj/cr/%.o: $(CR)/%.cpp
 	@mkdir -p $(@D)
 	g++ $(WOC_FLAGS) -MD -MP -c -o $@ $<
 
-$(T)/obj/%.o: %.cpp component.json
+$(T)/obj/%.o: %.cpp
 	@mkdir -p $(@D)
 	g++ $(WOC_FLAGS) -MD -MP -c -o $@ $<
 
 -include $(wildcard $(T)/obj/*/*.d $(T)/obj/cr/*/*.d)
 
 $(T)/waze-on-cluster: $(call objs,$(SRC),$(T)/obj) $(STUBS)
-	g++ $(WOC_FLAGS) -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -o $@ $^
+	g++ $(WOC_FLAGS) $(WOC_LINK) -o $@ $^
 	strip $@
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols   # loader, glibc/libstdc++ limits
 	$(PYTHON) tools/woc_abi.py check-imports $@ --prefix MFX va ias_ -- \

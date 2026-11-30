@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+No runtime change; build checks guard against timed-wait clock mismatches on iDrive 7.
+
+## 0.8.18
+
+The cluster keeps every app's layers on screen again on iDrive 7, instead of dropping them about 10 seconds after they appear and showing them again 30 seconds later.
+
+## 0.8.17
+
+Cluster video, text, and scene rendering use less CPU, GPU, and memory while drawing and idling, with smaller installed binaries and fixes for animation cleanup on iDrive 7 and logging/shutdown races.
+
+## 0.8.16
+
+A drive that starts at an upload ceiling remembered from earlier drives writes within that ceiling from the first frame, which keeps the cluster from dropping the map every minute or so.
+
 ## 0.8.15
 
 The cluster renderer uses less CPU and memory while drawing and idling, writes logs without stalling frames, and installs a smaller package.

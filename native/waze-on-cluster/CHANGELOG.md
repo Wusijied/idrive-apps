@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+同步上游 0.14.22–0.14.24，降低视频解码、缩放和日志采集的资源开销，修复 ID7 视频队列计时和冷启动校时前的恢复判断。
+
 ## 0.14.20
 
 调整环岛箭头，出口编号 1–9 显示在圆孔内。即将抵达终点时显示方格旗，确认到达后保留旗帜和到达提示。
@@ -103,6 +105,17 @@ CarPlay 导航时，如果车机导航接口未提供当前路名，简洁 HUD �
 简洁 HUD 通过宝马导航的独立路名接口显示当前道路。车机未提供路名时继续显示转向和距离。
 
 ## 上游版本历史
+## 0.14.24
+
+On cold starts where the head unit's wall clock is set a few seconds into boot, boot recovery waits briefly for the clock before counting the previous start and arming the patch, so normal parked stops with no shutdown record stay recognised and do not remove a working CarPlay or Android Auto patch.
+
+## 0.14.23
+
+The cluster and HUD map flush late paced frames and idle frames on time on iDrive 7 instead of waiting for the next packet to arrive.
+
+## 0.14.22
+
+Maps on the cluster and HUD use less CPU, memory, and flash wear while streaming and idling, with faster HUD and hosted-map scaling, smaller installed binaries, and fixes for mismatched-size frames, hosted-map scaling warnings, and Save logs memory spikes.
 
 ## 0.14.21
 

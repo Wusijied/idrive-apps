@@ -32,9 +32,8 @@
  *     process stops asking for GPU copy (UNVERIFIED that its VPP takes such
  *     a surface; if it does not, every VPP run fails until the next
  *     sequence, which starts without GPU copy).
- *   - A picture that VPP turns out equal, byte for byte, to the one before
- *     (its other surface) has `same` set. An atlas is packed for a repeated
- *     picture only when requested for HUD sampling.
+ *   - A picture equal to the previous output after level_bits rounding has
+ *     `same` set. Repeated pictures are packed only for HUD sampling.
  * A frame fed without a picture (feed's picture false, to catch up with a
  * backlog) is decoded as every frame must be, for the frames that refer to
  * it, and waited for (its decode task only), but VPP and the packing are
@@ -118,8 +117,8 @@ namespace woc {
 struct VideoFrame {
     uint32_t w, h;        /* the picture's size */
     uint16_t corrupted;   /* MSDK's mfxFrameData::Corrupted flags; 0: decoded whole */
-    /* The picture is the last one that came out with a picture (an atlas or
-     * same), byte for byte; atlas is null unless a sample was requested. */
+    /* The picture equals the previous output after level_bits rounding;
+     * atlas is null unless a sample was requested. */
     bool same;
     /* Its atlas, w x atlas_height(h) bytes, the decoder's buffer. The sink
      * may change it in place, or swap it for another buffer (the decoder
