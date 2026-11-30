@@ -87,7 +87,7 @@ function encodeQueryContent(anchorTypeId) {
     // 与 OAP guidance_reader.js FALLBACK_CONFIG 一致：CCP 起点、maxElementCount=6、
     // includedTypes=[DESTINATIONS(2), ACTIVE_MANEUVERS(1), LANE_GUIDINGS(0), SPEED_LIMIT_ASSIST(11)]、
     // options=[ENABLE_PRIORITIZED_VIEW(5)]、minimumUpdateIntervalMs=500、segmentItemRasterLength=0。
-    var typeId = anchorTypeId === 1 ? 1 : 2; // CommonAPI 3.1.12 倒序：2=standardReferencePoint；正序回退：1
+    var typeId = anchorTypeId === 2 ? 2 : 1; // 实车验证：1=standardReferencePoint；失败时回退 2
     var viewConfig = Buffer.concat([
         u32be(4), u32be(typeId), u32be(1), // viewport.startPoint.anchorPoint = { standardReferencePoint: CCP(1) }
         u32be(0),                          // viewport.startPoint.offsets = []
@@ -470,7 +470,7 @@ function NativeGuidanceReader(options) {
     this.locationAvailable = false;
     this.fields = Object.create(null);
     this.laneLogTimes = Object.create(null);
-    this.anchorTypeId = o.anchorTypeId === 1 ? 1 : 2;
+    this.anchorTypeId = o.anchorTypeId === 2 ? 2 : 1;
     this.anchorLocked = o.anchorTypeId !== undefined;
     this.reqHex = encodeQueryContent(this.anchorTypeId).toString('hex');
 }

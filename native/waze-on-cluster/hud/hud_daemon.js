@@ -228,18 +228,18 @@ HudEngine.prototype.status = function() {
         hud_simple_font_pct: this.hudFontPct,
         hud_simple_style: this.hudStyle,
         native_guidance: !!(this.nativeGuidance && this.nativeGuidance.available && this.nativeVerified),
-        native_needs_lanes: !!(this.nativeState && !this.nativeState.lanes.length),
+        native_needs_lanes: false,
         validation: this.validation ? [this.validation.index + 1, scenarios.length] : null
     };
 };
 
 HudEngine.prototype._changed = function() {
     var status = this.status();
-    // 应用端在原生已有转向和车道时停止查询（structured_hud.js）。记下停和恢复的时刻。
-    var paused = status.native_guidance && !status.native_needs_lanes;
+    // 原生 queryContent 接管后即可停掉 OAP 轮询（车道已由原生 0xfb1a 独立读取）。
+    var paused = status.native_guidance;
     if (paused !== !!this.oapPaused) {
         this.oapPaused = paused;
-        this.log.info('HUD OAP query: ' + (paused ? 'paused, native guidance has turns and lanes' : 'asked to run'));
+        this.log.info('HUD OAP query: ' + (paused ? 'paused, native guidance active' : 'asked to run'));
     }
     this.emit('change', status);
 };
@@ -661,7 +661,6 @@ HudEngine.prototype.handleOapNav = function(rawState, laneInfo, query) {
     this.oapState = state.state === 'inactive' ? null : state;
     this.lastOapNav = this.oapState ? Date.now() : 0;
     if (this.nativeVerified && this.nativeState && Date.now() - this.nativeAt < this.staleMs) {
-        if (!this.nativeState.lanes.length) this.handleNav(this.withOapLanes(this.nativeState));
         return;
     }
     if (state.state !== 'inactive' || !this.withinNativeEndGrace()) this.handleNav(state);
@@ -720,7 +719,7 @@ HudEngine.prototype.tick = function() {
                 self.nativeState = parsed;
                 self.nativeAt = Date.now();
                 if (changed) self._changed();
-                self.handleNav(self.withOapLanes(parsed));
+                self.handleNav(parsed);
             } else {
                 self.nativeState = null;
                 if (self.nativeVerified) {

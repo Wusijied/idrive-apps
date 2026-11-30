@@ -125,8 +125,12 @@
         return out;
     }
     var LANE_POSITION_TOLERANCE_M = 5;
-    function lanePositionMatches(a, b) {
-        return number(a) !== null && number(b) !== null && Math.abs(a - b) <= LANE_POSITION_TOLERANCE_M;
+    // 当前车道（0xfb1a）和转向（0xfb1b）是两个接口分别轮询。实车日志里同一路口的车道下游端点
+    // 比转向位置远 7–16 米，放宽到 25 米避免车道时有时无；相邻路口一般远大于这个距离。
+    var CURRENT_LANE_POSITION_TOLERANCE_M = 25;
+    function lanePositionMatches(a, b, tolerance) {
+        var tol = typeof tolerance === 'number' ? tolerance : LANE_POSITION_TOLERANCE_M;
+        return number(a) !== null && number(b) !== null && Math.abs(a - b) <= tol;
     }
     // 车机当前车道是区段事件，接口没说明 distanceToDestination 记在区段哪一端。
     // 只接受车道位置或区段下游端点，避免把区段中间的其他路口误作车道终点。两个字段都为 0 视为没有位置信息。
@@ -135,7 +139,8 @@
         if (position === 0 && length === 0) return 'no-position';
         var maneuver = number(maneuverPositionM);
         if (position === null || maneuver === null) return 'mismatch';
-        return lanePositionMatches(maneuver, position) || lanePositionMatches(maneuver, position - length)
+        return lanePositionMatches(maneuver, position, CURRENT_LANE_POSITION_TOLERANCE_M) ||
+            lanePositionMatches(maneuver, position - length, CURRENT_LANE_POSITION_TOLERANCE_M)
             ? 'matched' : 'mismatch';
     }
     function bmwLanes(laneEvent) {

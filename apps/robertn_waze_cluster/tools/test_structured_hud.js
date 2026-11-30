@@ -1154,23 +1154,13 @@ async function main() {
     await until(() => !laneEngine.navBusy);
     laneEngine.tick();
     await until(() => !laneEngine.nativeBusy && !laneEngine.navBusy);
-    assert(laneEngine.status().native_needs_lanes, '原生缺少车道时继续请求 OAP');
-    assert.deepStrictEqual(laneEngine.lastState.lanes, laneState.lanes, '保留同一路口的车道和虚实线');
-    laneEngine.handleOapNav(Object.assign({}, laneState, { maneuverPositionM: 7404.5 }));
-    await until(() => !laneEngine.navBusy);
-    assert.deepStrictEqual(laneEngine.lastState.lanes, laneState.lanes, '两路仅相差几米时保留同一路口的车道');
-    for (const mismatch of [{ maneuverPositionM: 7406 }, { maneuverPositionM: null }, { direction: 'left' }]) {
-        laneEngine.handleOapNav(Object.assign({}, laneState, mismatch));
-        await until(() => !laneEngine.navBusy);
-        assert.deepStrictEqual(laneEngine.lastState.lanes, [], '路口位置未知或超差、转向不同均不能合并车道');
-    }
+    assert.strictEqual(laneEngine.status().native_guidance, true, '原生接管后广播 native_guidance=true');
+    assert.strictEqual(laneEngine.status().native_needs_lanes, false, '原生接管后不再为了车道继续轮询 OAP');
+    assert.strictEqual(laneEngine.oapPaused, true, '原生接管后应暂停 OAP 轮询');
+    assert.deepStrictEqual(laneEngine.lastState.lanes, [], '原生接管后不再合并 OAP 车道');
     laneEngine.handleOapNav(laneState);
-    nativeWithoutLanes = { events: [turn, { laneGuiding: { ...currentLanes.laneGuiding,
-        lanes: [{ directionToFollow: 'NONE' }, { directionToFollow: 'NONE' }] } }] };
-    laneEngine.tick();
-    await until(() => !laneEngine.nativeBusy && !laneEngine.navBusy);
-    assert(laneEngine.status().native_needs_lanes, '原生车道没有可绘制的方向时仍请求 OAP');
-    assert.deepStrictEqual(laneEngine.lastState.lanes, laneState.lanes, '原生的空箭头行不应覆盖 OAP 提供的车道');
+    await until(() => !laneEngine.navBusy);
+    assert.deepStrictEqual(laneEngine.lastState.lanes, [], '原生有效时忽略迟到的 OAP 推送');
     assert.strictEqual(laneEngine.lastState.currentRoad, '情侣北路', '独立路名要进入实际 HUD 渲染状态');
     assert.strictEqual(laneEngine.lastState.instruction, '科技园路', '当前路名和下个转向描述各自显示');
     roadReader.roadNext = 0;
@@ -1247,6 +1237,8 @@ async function main() {
     for (const [position, length, expected, message] of [
         [7000, 200, 2, '车道位置记在路口处时使用'],
         [7200, 200, 2, '车道位置记在区段起点时使用'],
+        [7216, 200, 2, '双接口异步轮询或百米取整相差 16 米时仍归属同一路口'],
+        [7230, 200, 0, '超出 25 米容差时视为其他路口不用'],
         [7400, 200, 0, '车道区段离转向 200 米以上时不用'],
         [7100, 200, 0, '转向只落在区段中间时不猜测车道归属'],
         [6800, 0, 0, '车道在转向之后时不用'],
@@ -1260,7 +1252,8 @@ async function main() {
     currentEngine.handleNav(Object.assign({}, turnAt, { maneuverPositionM: null }));
     await until(() => !currentEngine.navBusy);
     assert.strictEqual(currentEngine.lastState.lanes.length, 0, '转向位置未知时不能核对，不用有位置的车道');
-    assert(currentLogs.some((s) => s.startsWith('HUD lanes current: position-mismatch lanePositionM=7400 lengthM=200 maneuverPositionM=7000')));
+    assert(currentLogs.some((s) => s.startsWith('HUD lanes current: position-mismatch lanePositionM=7230 lengthM=200 maneuverPositionM=7000')),
+        '同一状态的日志限频，只记第一次超差');
     assert(currentLogs.some((s) => s.startsWith('HUD lanes current: used-without-position')));
     currentEngine.stop();
 
@@ -1434,8 +1427,8 @@ async function main() {
     assert.strictEqual(qcRev.length, 68, 'queryContent 请求体应为 4 字节数组长度加 64 字节 viewConfig');
     assert.strictEqual(qcRev.readUInt32BE(0), 64, 'viewConfigs ArrayD 长度前缀应为 64');
     assert.strictEqual(qcRev.readUInt32BE(4), 4, 'anchorPoint Union 体长度应为 4');
-    assert.strictEqual(qcRev.readUInt32BE(8), 2, '默认 CommonAPI 倒序 anchorTypeId 应为 2');
-    assert.strictEqual(qcFwd.readUInt32BE(8), 1, '正序回退 anchorTypeId 应为 1');
+    assert.strictEqual(qcRev.readUInt32BE(8), 2, '回退倒序 anchorTypeId 应为 2');
+    assert.strictEqual(qcFwd.readUInt32BE(8), 1, '默认实车正序 anchorTypeId 应为 1');
     assert.strictEqual(qcRev.readUInt32BE(12), 1, 'standardReferencePoint 应为 CCP(1)');
     assert.strictEqual(qcRev.readUInt32BE(20), 6, 'maxElementCount 应为 6');
     const qcPayload = Buffer.concat([
@@ -1454,15 +1447,15 @@ async function main() {
     qcReader.available = true;
     const qcPromise = qcReader.read();
     assert.strictEqual(qcReqs.length, 1);
-    assert(qcReqs[0].startsWith('1 4 ' + qcRev.toString('hex')), '首次 read 应发送 method 0x0004 与倒序 anchorTypeId=2');
-    // 模拟车机返回 INVALID_VIEW_PARAMS(2)，应自动切换 anchorTypeId=1 重试一次并成功解出事件
+    assert(qcReqs[0].startsWith('1 4 ' + qcFwd.toString('hex')), '首次 read 应发送 method 0x0004 与默认 anchorTypeId=1');
+    // 模拟车机返回 INVALID_VIEW_PARAMS(2)，应自动切换 anchorTypeId=2 重试一次并成功解出事件
     qcReader._onLine('reply 1 0004 00 ' + u32be(2).toString('hex'));
     assert.strictEqual(qcReqs.length, 2, '收到 INVALID_VIEW_PARAMS 后应自动重试');
-    assert(qcReqs[1].startsWith('2 4 ' + qcFwd.toString('hex')), '重试应切换到 anchorTypeId=1');
+    assert(qcReqs[1].startsWith('2 4 ' + qcRev.toString('hex')), '重试应切换到 anchorTypeId=2');
     qcReader._onLine('reply 2 0004 00 ' + qcPayload.toString('hex'));
     const qcRes = await qcPromise;
     assert.strictEqual(qcRes.events.length, 1, '切换 anchorTypeId 后应正常返回解码事件');
-    assert.strictEqual(qcReader.anchorTypeId, 1);
+    assert.strictEqual(qcReader.anchorTypeId, 2);
     assert.strictEqual(qcReader.anchorLocked, true);
     // 空内容不锁定：每次换一种起点编码，解出事件后锁定，之后空内容也不再切换
     const qcEmpty = Buffer.concat([u32be(0), subWrap([]), f64be(0), f64be(0), f64be(0), f64be(0)]);
@@ -1474,12 +1467,12 @@ async function main() {
     qeReader._onLine('reply 1 0004 00 ' + qcEmpty.toString('hex'));
     await qeRead;
     assert.strictEqual(qeReader.anchorLocked, false, '空内容不应锁定起点编码');
-    assert.strictEqual(qeReader.anchorTypeId, 1, '空内容后下次应换另一种起点编码');
+    assert.strictEqual(qeReader.anchorTypeId, 2, '空内容后下次应换另一种起点编码');
     qeRead = qeReader.read();
-    assert(qeReqs[1].startsWith('2 4 ' + qcFwd.toString('hex')), '第二次请求应使用 anchorTypeId=1');
+    assert(qeReqs[1].startsWith('2 4 ' + qcRev.toString('hex')), '第二次请求应使用 anchorTypeId=2');
     qeReader._onLine('reply 2 0004 00 ' + qcEmpty.toString('hex'));
     await qeRead;
-    assert.strictEqual(qeReader.anchorTypeId, 2, '仍为空内容时应换回 anchorTypeId=2');
+    assert.strictEqual(qeReader.anchorTypeId, 1, '仍为空内容时应换回 anchorTypeId=1');
     qeRead = qeReader.read();
     qeReader._onLine('reply 3 0004 00 ' + qcPayload.toString('hex'));
     assert.strictEqual((await qeRead).events.length, 1);
@@ -1487,7 +1480,7 @@ async function main() {
     qeRead = qeReader.read();
     qeReader._onLine('reply 4 0004 00 ' + qcEmpty.toString('hex'));
     await qeRead;
-    assert.strictEqual(qeReader.anchorTypeId, 2, '锁定后空内容不应再切换');
+    assert.strictEqual(qeReader.anchorTypeId, 1, '锁定后空内容不应再切换');
     assert.deepStrictEqual(availChanges, [false, false]);
     availEngine.stop();
     console.log('通过：原生 SOME/IP Utf8D 编码与可用状态同步回调');

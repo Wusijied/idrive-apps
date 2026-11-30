@@ -122,7 +122,7 @@ class StructuredHud extends EventEmitter {
         this.nativeNeedsLanes = msg.native_needs_lanes === true;
         this.validation = Array.isArray(msg.validation) && msg.validation.length === 2 ? msg.validation : null;
         if (wasValidating && !this.validation) this._stopParkingReader();
-        if (!this.enabled || this.suspended || this.validation || (this.nativeGuidance && !this.nativeNeedsLanes)) {
+        if (!this.enabled || this.suspended || this.validation || this.nativeGuidance) {
             this.reader.stop();
             this.retryAt = 0;
         }
@@ -199,7 +199,7 @@ class StructuredHud extends EventEmitter {
     tick() {
         if (!this.enabled || this.suspended || this.hud.link !== 'up') return;
         if (this.validation) { this._checkParking(false); return; }
-        if (this.nativeGuidance && !this.nativeNeedsLanes) return;
+        if (this.nativeGuidance) return;
         if (this.busy || Date.now() < this.retryAt) return;
         this.busy = true;
         const generation = this.generation;
