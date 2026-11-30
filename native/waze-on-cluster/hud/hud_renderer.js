@@ -170,12 +170,21 @@
         s.turnArrow(arrows.keyFor(state.direction), null, x, y, w, h, MAIN_ARROW_GRADIENT);
         if (state.roundaboutExit === null) return;
         var number = String(state.roundaboutExit);
-        // 圈号放在环岛箭头右下方的空白，保留箭头轮廓和指向。
-        var cx = x + w * 0.70, cy = y + h * 0.72, diameter = Math.min(w, h) * 0.34;
-        drawSafeRing(s, cx, cy, diameter, diameter, WHITE);
-        var size = diameter * (number.length > 2 ? 0.44 : 0.57);
+        // 环岛圆环在 64×64 视图中的实际圆心为 (26-3.5, 30-7.0) = (22.5, 23.0)，内径 14（r=12, stroke=10）。
+        // 把出口数字按字形墨迹正居中画在环岛圆孔内，不再额外叠右下角小圈。
+        var scale = Math.min(w / 64, h / 64);
+        var vx = x + (w - 64 * scale) / 2, vy = y + (h - 64 * scale) / 2;
+        var cx = vx + 22.5 * scale, cy = vy + 23.0 * scale;
+        var innerD = 14 * scale;
+        var size = innerD * (number.length > 1 ? 0.58 : 0.84);
         var width = s.measure(number, size);
-        s.text(number, cx - width / 2, cy - size * 0.61, size, WHITE);
+        var bounds = Array.from(number).reduce(function(b, ch) {
+            var glyph = s.font && s.font.glyph(ch);
+            if (!glyph) return b;
+            return [Math.min(b[0], glyph.y / 64), Math.max(b[1], glyph.y / 64 + glyph.h / (glyph.s || 64))];
+        }, [Infinity, -Infinity]);
+        var mid = isFinite(bounds[0]) ? (bounds[0] + bounds[1]) / 2 : 0.5;
+        s.text(number, cx - width / 2, cy - mid * size, size, WHITE, 0, true);
     }
     // 旧风格的主箭头盒子按图形本身铺满设计。新箭头在 64×64 视图里约占 y 2.5–56.5，
     // 这里放大视图，让图形高度仍等于盒子高度、水平居中。
@@ -473,6 +482,41 @@
         var hit = wanted.filter(inArrow)[0];
         return hit ? { recommended: true, lit: hit } : { recommended: false, lit: null };
     }
+    // 从多方向车道中选出单个满格图标，避免 3 方向或非标准组合被拆成多个极窄箭头并排缩成 1/N。
+    function pickLaneKey(lane) {
+        var dirs = lane.directions || [];
+        var combined = nav.laneIcon(dirs);
+        if (combined) return arrows.keyFor(combined);
+        var lit = lane.recommended && lane.lit ? lane.lit : null;
+        // 与车道亮灭判断用同一套归一：只把急转并入普通转弯，向左/右偏保持自己的箭头形状。
+        var norm = arrows.branchFor;
+        if (lit) {
+            var litNorm = norm(lit);
+            // 优先将推荐方向与直行（或另一方向）配成标准双方向组合图标，既满格又保留分支明暗对比。
+            var others = dirs.filter(function(d) { return norm(d) !== litNorm; });
+            others.sort(function(a, b) { return (a === 'straight' ? -1 : 0) - (b === 'straight' ? -1 : 0); });
+            for (var i = 0; i < others.length; i++) {
+                var pair = nav.laneIcon([litNorm, norm(others[i])]);
+                var pairKey = pair && arrows.keyFor(pair);
+                if (pairKey && arrows.hasBranch(pairKey, lit)) return pairKey;
+            }
+            var litKey = arrows.keyFor(lit);
+            if (litKey) return litKey;
+        }
+        // 非推荐车道：优先找标准双方向组合（含直行优先），否则满格画首个方向。
+        var sorted = dirs.slice().sort(function(a, b) { return (a === 'straight' ? -1 : 0) - (b === 'straight' ? -1 : 0); });
+        for (var a = 0; a < sorted.length; a++) {
+            for (var b = a + 1; b < sorted.length; b++) {
+                var c = nav.laneIcon([norm(sorted[a]), norm(sorted[b])]);
+                if (c) return arrows.keyFor(c);
+            }
+        }
+        for (var k = 0; k < dirs.length; k++) {
+            var fallback = arrows.keyFor(dirs[k]);
+            if (fallback) return fallback;
+        }
+        return null;
+    }
     // 车道箭头：推荐车道用 on 色，只点亮 lane.lit；非推荐车道整个画成 gray。
     // bg 是箭头所在底块的颜色，用来混合出暗色。box 是安全区坐标。
     function laneArrows(s, lane, state, x, y, w, h, on, gray, bg) {
@@ -483,15 +527,14 @@
             s.laneIcon(icon, safeX(x), safeY(y), safeW(w), safeH(h), gray);
             return;
         }
-        var keys = laneKeys(lane);
+        var key = pickLaneKey(lane);
         // 在格子右下角给公交图标留位置，避免图标盖住右转箭尖。
         var badgeWidth = icon ? Math.min(w * 0.37, h * 0.34) : 0;
         var gap = icon ? Math.min(2, w * 0.08) : 0;
-        var cell = (w - badgeWidth - gap) / Math.max(1, keys.length);
-        keys.forEach(function(key, i) {
-            s.turnArrow(key, lane.recommended ? lane.lit : null, safeX(x + i * cell), safeY(y), safeW(cell), safeH(h),
+        if (key) {
+            s.turnArrow(key, lane.recommended ? lane.lit : null, safeX(x), safeY(y), safeW(w - badgeWidth - gap), safeH(h),
                 lane.recommended ? on : gray, { view: arrows.LANE_VIEW, bg: bg });
-        });
+        }
         if (icon) {
             var badgeHeight = badgeWidth * 62 / 44;
             s.laneIcon(icon, safeX(x + w - badgeWidth), safeY(y + h - badgeHeight), safeW(badgeWidth), safeH(badgeHeight), on);

@@ -6,7 +6,7 @@
  * Native BMW GuidanceEventList (0xfb1b:0x0080, major 5) SOME/IP client.
  * Spawns /var/opt/waze-on-cluster/current/woc-guidance (running as hmi_5000,
  * whitelisted for 0xfb1b in /etc/vsomeip/5000_5000/vsomeip_security.json) and
- * encodes/decodes CommonAPI-SOME/IP getViewContent(["HUD.RB.Main"]) replies
+ * encodes/decodes CommonAPI-SOME/IP queryContent(viewConfigs) replies
  * directly into the structure consumed by hud_navigation.js:fromBmw().
  *
  * Node 8; zero external dependencies.
@@ -16,6 +16,7 @@ var fs = require('fs');
 var path = require('path');
 
 var METHOD_GET_VIEW_CONTENT = 0x0003;
+var METHOD_QUERY_CONTENT = 0x0004;
 var DEFAULT_VIEW = 'HUD.RB.Main';
 var ROAD_INTERVAL_MS = 1000;
 var ROAD_TIMEOUT_MS = 900;
@@ -74,6 +75,30 @@ function encodeGetViewContent(viewIds, withBom) {
     out.writeUInt32BE(body.length, 0);
     body.copy(out, 4);
     return out;
+}
+
+function u32be(v) {
+    var b = Buffer.alloc(4);
+    b.writeUInt32BE(v >>> 0, 0);
+    return b;
+}
+
+function encodeQueryContent(anchorTypeId) {
+    // 与 OAP guidance_reader.js FALLBACK_CONFIG 一致：CCP 起点、maxElementCount=6、
+    // includedTypes=[DESTINATIONS(2), ACTIVE_MANEUVERS(1), LANE_GUIDINGS(0), SPEED_LIMIT_ASSIST(11)]、
+    // options=[ENABLE_PRIORITIZED_VIEW(5)]、minimumUpdateIntervalMs=500、segmentItemRasterLength=0。
+    var typeId = anchorTypeId === 1 ? 1 : 2; // CommonAPI 3.1.12 倒序：2=standardReferencePoint；正序回退：1
+    var viewConfig = Buffer.concat([
+        u32be(4), u32be(typeId), u32be(1), // viewport.startPoint.anchorPoint = { standardReferencePoint: CCP(1) }
+        u32be(0),                          // viewport.startPoint.offsets = []
+        u32be(6),                          // viewport.maxElementCount = 6
+        u32be(0),                          // viewport.endPoints = []
+        u32be(16), u32be(2), u32be(1), u32be(0), u32be(11), // viewport.includedTypes
+        u32be(4), u32be(5),                // options = [ENABLE_PRIORITIZED_VIEW]
+        u32be(500),                        // minimumUpdateIntervalMs = 500
+        Buffer.alloc(8)                    // segmentItemRasterLength = 0.0
+    ]);
+    return Buffer.concat([u32be(viewConfig.length), viewConfig]);
 }
 
 function Reader(buf, start, end) {
@@ -404,6 +429,21 @@ function decodeGetViewContent(buf) {
     return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected };
 }
 
+function decodeQueryContent(buf) {
+    var r = new Reader(buf);
+    var errCode = r.u32(); // GuidanceEventListError: 0=NO_ERROR, 1=UNKNOWN_VIEW_ID, 2=INVALID_VIEW_PARAMS
+    if (errCode !== 0) {
+        return { error: errCode, events: [] };
+    }
+    var list = r.sub(); // viewContent: ArrayD<ViewContentStruct>
+    var events = [], laneInfo = { rejected: 0 };
+    while (list.left() > 0) {
+        events = events.concat(decodeViewContentStruct(list, laneInfo));
+    }
+    var currentDistances = r.left() >= 32 ? { carDistanceToFinalDestination: r.f64() } : null;
+    return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected };
+}
+
 /* ---- Native child-process reader ------------------------------------------ */
 
 function NativeGuidanceReader(options) {
@@ -430,9 +470,9 @@ function NativeGuidanceReader(options) {
     this.locationAvailable = false;
     this.fields = Object.create(null);
     this.laneLogTimes = Object.create(null);
-    this.useBom = o.useBom !== undefined ? !!o.useBom : true;
-    this.bomLocked = o.useBom !== undefined;
-    this.reqHex = encodeGetViewContent([this.viewId], this.useBom).toString('hex');
+    this.anchorTypeId = o.anchorTypeId === 1 ? 1 : 2;
+    this.anchorLocked = o.anchorTypeId !== undefined;
+    this.reqHex = encodeQueryContent(this.anchorTypeId).toString('hex');
 }
 
 NativeGuidanceReader.prototype.supported = function() {
@@ -454,12 +494,17 @@ NativeGuidanceReader.prototype._setAvailable = function(up) {
     }
 };
 
-NativeGuidanceReader.prototype._retryAlternateBom = function(p, reason) {
-    if (this.bomLocked || !this.child) return false;
-    this.useBom = !this.useBom;
-    this.bomLocked = true;
-    this.reqHex = encodeGetViewContent([this.viewId], this.useBom).toString('hex');
-    this.log.warn('native guidance: ' + reason + ', retrying Utf8D ' + (this.useBom ? 'with BOM' : 'without BOM'));
+NativeGuidanceReader.prototype._setAnchor = function(anchorTypeId) {
+    this.anchorTypeId = anchorTypeId;
+    this.reqHex = encodeQueryContent(anchorTypeId).toString('hex');
+};
+
+NativeGuidanceReader.prototype._retryAlternateAnchor = function(p, reason) {
+    if (this.anchorLocked || !this.child) return false;
+    // 车机明确拒绝了当前编码，另一种就是唯一可能，直接锁定。
+    this._setAnchor(this.anchorTypeId === 2 ? 1 : 2);
+    this.anchorLocked = true;
+    this.log.warn('native guidance: ' + reason + ', retrying queryContent with anchorTypeId=' + this.anchorTypeId);
     var retryId = String(this.nextId++);
     var self = this;
     clearTimeout(p.timer);
@@ -471,7 +516,7 @@ NativeGuidanceReader.prototype._retryAlternateBom = function(p, reason) {
     }, this.timeoutMs);
     this.pending[retryId] = p;
     try {
-        this.child.stdin.write(retryId + ' ' + METHOD_GET_VIEW_CONTENT.toString(16) + ' ' + this.reqHex + '\n');
+        this.child.stdin.write(retryId + ' ' + METHOD_QUERY_CONTENT.toString(16) + ' ' + this.reqHex + '\n');
         return true;
     } catch (err) {
         clearTimeout(p.timer);
@@ -687,33 +732,40 @@ NativeGuidanceReader.prototype._onLine = function(line) {
         var rc = parseInt(parts[3] || 'ff', 16);
         var hex = parts[4] || '-';
         if (rc !== 0) {
-            if (this._retryAlternateBom(p, 'someip rc=0x' + (parts[3] || 'ff'))) return;
+            if (this._retryAlternateAnchor(p, 'someip rc=0x' + (parts[3] || 'ff'))) return;
             clearTimeout(p.timer);
             p.reject(new Error('someip rc=0x' + (parts[3] || 'ff')));
             return;
         }
         try {
             var buf = hex === '-' ? Buffer.alloc(0) : Buffer.from(hex, 'hex');
-            var decoded = decodeGetViewContent(buf);
-            if (decoded.error === 1) {
-                if (this._retryAlternateBom(p, 'UNKNOWN_VIEW_ID')) return;
-                this._diag('warn', 'getViewContent returned UNKNOWN_VIEW_ID (useBom=' + this.useBom + ')');
+            var decoded = decodeQueryContent(buf);
+            if (decoded.error === 2) {
+                if (this._retryAlternateAnchor(p, 'INVALID_VIEW_PARAMS')) return;
+                this._diag('warn', 'queryContent returned INVALID_VIEW_PARAMS (anchorTypeId=' + this.anchorTypeId + ')');
                 clearTimeout(p.timer);
-                p.reject(new Error('GuidanceEventList UNKNOWN_VIEW_ID'));
+                p.reject(new Error('GuidanceEventList INVALID_VIEW_PARAMS'));
                 return;
             }
             if (decoded.error !== 0) {
-                this._diag('warn', 'getViewContent returned error=' + decoded.error + ' head=' + hex.slice(0, 64));
+                this._diag('warn', 'queryContent returned error=' + decoded.error + ' head=' + hex.slice(0, 64));
                 clearTimeout(p.timer);
                 p.reject(new Error('GuidanceEventList error=' + decoded.error));
                 return;
             }
-            this.bomLocked = true;
+            if (decoded.events.length > 0 && !this.anchorLocked) {
+                // 解出事件才说明起点编码被车机正确理解，此时才锁定。
+                this.anchorLocked = true;
+                this.log.info('native guidance: queryContent anchorTypeId=' + this.anchorTypeId + ' locked');
+            } else if (decoded.events.length === 0 && !this.anchorLocked) {
+                // 空内容可能只是没在导航，也可能是起点编码被误解；下次换另一种编码，直到解出事件。
+                this._setAnchor(this.anchorTypeId === 2 ? 1 : 2);
+            }
             if (!this.loggedFirstEvent && decoded.events.length > 0) {
                 this.loggedFirstEvent = true;
                 this.log.info('native guidance: decoded first event (' + decoded.events[0].type + ', total=' + decoded.events.length + ')');
             } else if (decoded.events.length === 0) {
-                this._diag('info', 'getViewContent ok but 0 events (bytes=' + buf.length + ' head=' + hex.slice(0, 64) + ')');
+                this._diag('info', 'queryContent ok but 0 events (bytes=' + buf.length + ' head=' + hex.slice(0, 64) + ')');
             }
             if (decoded.events.length > 0) this.lastErr = '';
             clearTimeout(p.timer);
@@ -743,7 +795,7 @@ NativeGuidanceReader.prototype.read = function() {
         }, self.timeoutMs);
         self.pending[id] = { resolve: resolve, reject: reject, timer: timer };
         try {
-            self.child.stdin.write(id + ' ' + METHOD_GET_VIEW_CONTENT.toString(16) + ' ' + self.reqHex + '\n');
+            self.child.stdin.write(id + ' ' + METHOD_QUERY_CONTENT.toString(16) + ' ' + self.reqHex + '\n');
         } catch (err) {
             clearTimeout(timer);
             delete self.pending[id];
@@ -765,7 +817,10 @@ module.exports = {
     NativeGuidanceReader: NativeGuidanceReader,
     encodeGetViewContent: encodeGetViewContent,
     decodeGetViewContent: decodeGetViewContent,
+    encodeQueryContent: encodeQueryContent,
+    decodeQueryContent: decodeQueryContent,
     encodeUtf8D: encodeUtf8D,
     METHOD_GET_VIEW_CONTENT: METHOD_GET_VIEW_CONTENT,
+    METHOD_QUERY_CONTENT: METHOD_QUERY_CONTENT,
     DEFAULT_VIEW: DEFAULT_VIEW
 };

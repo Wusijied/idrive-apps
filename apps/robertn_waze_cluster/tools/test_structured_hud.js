@@ -465,6 +465,33 @@ async function main() {
     const fourthHighlight = (Math.floor((129.5 + 36) * 480 / 272) * 800 + Math.floor((268 + 0.5) * 800 / 454)) * 4;
     assert.deepStrictEqual(Array.from(fourCards.slice(fourthHighlight, fourthHighlight + 4)), [61, 220, 151, 255],
         '风格 3 推荐车道下方画方案 D 的绿线');
+    // 回归：3 方向单车道（右+直+左）或非预设组合（右+掉头）推荐右转时，箭头应满格居中，不得缩成 1/3 偏左上角。
+    {
+        const countBrightGreen = (frame) => {
+            let n = 0;
+            for (let y = 210; y < 290; y++) for (let x = 215; x < 295; x++) {
+                const o = (y * 800 + x) * 4;
+                if (frame[o + 3] > 200 && frame[o + 1] > 180 && frame[o] < 100) n++;
+            }
+            return n;
+        };
+        const singleRight = renderer.render({ state: 'navigating', direction: 'right',
+            lanes: [{ directions: ['right'], recommended: true }] }, laneFont, null, 100, 3);
+        const triLane = renderer.render({ state: 'navigating', direction: 'right',
+            lanes: [{ directions: ['right', 'straight', 'left'], recommended: true }] }, laneFont, null, 100, 3);
+        const rightUturn = renderer.render({ state: 'navigating', direction: 'right',
+            lanes: [{ directions: ['right', 'uturn'], recommended: true }] }, laneFont, null, 100, 3);
+        const basePx = countBrightGreen(singleRight);
+        assert(basePx > 200, '基准单右转箭头应有足够亮绿像素');
+        assert(countBrightGreen(triLane) >= basePx * 0.45, '三方向单车道右转箭头不得缩成极小图标');
+        assert.strictEqual(countBrightGreen(rightUturn), basePx, '右+掉头无预设组合时应满格画推荐右转单箭头');
+        // 向右偏不是右转，不能借用“直行或右转”的图标冒充。
+        const slightLane = renderer.render({ state: 'navigating', direction: 'left',
+            lanes: [{ directions: ['straight', 'slight_right'], recommended: false }] }, laneFont, null, 100, 3);
+        const rightCombo = renderer.render({ state: 'navigating', direction: 'left',
+            lanes: [{ directions: ['straight', 'right'], recommended: false }] }, laneFont, null, 100, 3);
+        assert(!Buffer.from(slightLane).equals(Buffer.from(rightCombo)), '直行+向右偏不应画成直行或右转');
+    }
     for (let y = 295; y < 328; y++) {
         const textArea = fourCards.slice((y * 800 + 296) * 4, (y + 1) * 800 * 4);
         assert(!textArea.some(Boolean), '风格 3 不绘制推荐车道文字');
@@ -1373,6 +1400,67 @@ async function main() {
     nativeReader._onLine('avail 0');
     assert.strictEqual(availEngine.nativeVerified, false, 'SOME/IP 断开时应重置已验证标记');
     assert.deepStrictEqual(availEvents, [true, false]);
+
+    /* 原生 SOME/IP queryContent(0x0004) 编码、解码与 anchorTypeId 自动回退 */
+    const qcRev = someip.encodeQueryContent(2);
+    const qcFwd = someip.encodeQueryContent(1);
+    assert.strictEqual(qcRev.length, 68, 'queryContent 请求体应为 4 字节数组长度加 64 字节 viewConfig');
+    assert.strictEqual(qcRev.readUInt32BE(0), 64, 'viewConfigs ArrayD 长度前缀应为 64');
+    assert.strictEqual(qcRev.readUInt32BE(4), 4, 'anchorPoint Union 体长度应为 4');
+    assert.strictEqual(qcRev.readUInt32BE(8), 2, '默认 CommonAPI 倒序 anchorTypeId 应为 2');
+    assert.strictEqual(qcFwd.readUInt32BE(8), 1, '正序回退 anchorTypeId 应为 1');
+    assert.strictEqual(qcRev.readUInt32BE(12), 1, 'standardReferencePoint 应为 CCP(1)');
+    assert.strictEqual(qcRev.readUInt32BE(20), 6, 'maxElementCount 应为 6');
+    const qcPayload = Buffer.concat([
+        u32be(0),
+        subWrap([viewStruct]),
+        f64be(7400), f64be(7400), f64be(200), f64be(200)
+    ]);
+    const qcDecoded = someip.decodeQueryContent(qcPayload);
+    assert.strictEqual(qcDecoded.error, 0);
+    assert.strictEqual(qcDecoded.events.length, 1);
+    assert.strictEqual(qcDecoded.events[0].type, 'laneGuiding');
+    assert.strictEqual(qcDecoded.currentDistances.carDistanceToFinalDestination, 7400);
+    const qcReqs = [];
+    const qcReader = new someip.NativeGuidanceReader({ log: quiet });
+    qcReader.child = { stdin: { write: (line) => qcReqs.push(line) } };
+    qcReader.available = true;
+    const qcPromise = qcReader.read();
+    assert.strictEqual(qcReqs.length, 1);
+    assert(qcReqs[0].startsWith('1 4 ' + qcRev.toString('hex')), '首次 read 应发送 method 0x0004 与倒序 anchorTypeId=2');
+    // 模拟车机返回 INVALID_VIEW_PARAMS(2)，应自动切换 anchorTypeId=1 重试一次并成功解出事件
+    qcReader._onLine('reply 1 0004 00 ' + u32be(2).toString('hex'));
+    assert.strictEqual(qcReqs.length, 2, '收到 INVALID_VIEW_PARAMS 后应自动重试');
+    assert(qcReqs[1].startsWith('2 4 ' + qcFwd.toString('hex')), '重试应切换到 anchorTypeId=1');
+    qcReader._onLine('reply 2 0004 00 ' + qcPayload.toString('hex'));
+    const qcRes = await qcPromise;
+    assert.strictEqual(qcRes.events.length, 1, '切换 anchorTypeId 后应正常返回解码事件');
+    assert.strictEqual(qcReader.anchorTypeId, 1);
+    assert.strictEqual(qcReader.anchorLocked, true);
+    // 空内容不锁定：每次换一种起点编码，解出事件后锁定，之后空内容也不再切换
+    const qcEmpty = Buffer.concat([u32be(0), subWrap([]), f64be(0), f64be(0), f64be(0), f64be(0)]);
+    const qeReqs = [];
+    const qeReader = new someip.NativeGuidanceReader({ log: quiet });
+    qeReader.child = { stdin: { write: (line) => qeReqs.push(line) } };
+    qeReader.available = true;
+    let qeRead = qeReader.read();
+    qeReader._onLine('reply 1 0004 00 ' + qcEmpty.toString('hex'));
+    await qeRead;
+    assert.strictEqual(qeReader.anchorLocked, false, '空内容不应锁定起点编码');
+    assert.strictEqual(qeReader.anchorTypeId, 1, '空内容后下次应换另一种起点编码');
+    qeRead = qeReader.read();
+    assert(qeReqs[1].startsWith('2 4 ' + qcFwd.toString('hex')), '第二次请求应使用 anchorTypeId=1');
+    qeReader._onLine('reply 2 0004 00 ' + qcEmpty.toString('hex'));
+    await qeRead;
+    assert.strictEqual(qeReader.anchorTypeId, 2, '仍为空内容时应换回 anchorTypeId=2');
+    qeRead = qeReader.read();
+    qeReader._onLine('reply 3 0004 00 ' + qcPayload.toString('hex'));
+    assert.strictEqual((await qeRead).events.length, 1);
+    assert.strictEqual(qeReader.anchorLocked, true, '解出事件后应锁定');
+    qeRead = qeReader.read();
+    qeReader._onLine('reply 4 0004 00 ' + qcEmpty.toString('hex'));
+    await qeRead;
+    assert.strictEqual(qeReader.anchorTypeId, 2, '锁定后空内容不应再切换');
     assert.deepStrictEqual(availChanges, [false, false]);
     availEngine.stop();
     console.log('通过：原生 SOME/IP Utf8D 编码与可用状态同步回调');
