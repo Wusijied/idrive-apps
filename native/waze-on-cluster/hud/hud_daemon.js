@@ -35,6 +35,9 @@ var PARKING_TIMEOUT_MS = 1500;
 var LANE_LOG_INTERVAL_MS = 30000;
 // 开始导航时车机会有一两次查询返回空事件表。空表持续这么久才算导航结束，避免 HUD 闪一下。
 var NAV_END_GRACE_MS = 1500;
+// CarPlay 百度到达终点时直接清空引导事件而不发 destinationManeuver：若最后一拍距终点 ≤60m，短显 3 秒方格旗再切回巡航。
+var ARRIVED_HOLD_MS = 3000;
+var ARRIVED_DISTANCE_M = 60;
 function monotonicMs() {
     var time = process.hrtime();
     return time[0] * 1000 + time[1] / 1000000;
@@ -189,6 +192,8 @@ function HudEngine(options) {
     this.nativeRetryAt = 0;
     this.nativeVerified = false;
     this.nativeInactiveSince = null;
+    this.arrivedHoldMs = typeof o.arrivedHoldMs === 'number' ? o.arrivedHoldMs : ARRIVED_HOLD_MS;
+    this.arrivedUntil = 0;
     this.cameraBlinkOn = true;
     this.maneuverKey = '';
     this.maneuverInitialM = null;
@@ -301,6 +306,7 @@ HudEngine.prototype.suspend = function() {
     this.nativeRetryAt = 0;
     this.nativeVerified = false;
     this.nativeInactiveSince = null;
+    this.arrivedUntil = 0;
     this.laneLogTimes = Object.create(null);
     this.oapQuerySignature = '';
     this.oapQueryAt = 0;
@@ -341,6 +347,7 @@ HudEngine.prototype.hide = function(state, reason) {
 
 HudEngine.prototype.endNavigation = function(reason) {
     this.idleReason = reason || '';
+    var prev = this.lastNav && this.lastState && this.lastState.state === 'navigating' ? this.lastState : null;
     if (this.lastNav) {
         this.lastNav = 0;
         this.lastTrafficNav = null;
@@ -349,6 +356,16 @@ HudEngine.prototype.endNavigation = function(reason) {
         this.maneuverKey = '';
         this.maneuverInitialM = null;
     }
+    if (!this.idleReason && prev && this.arrivedHoldMs > 0) {
+        if (prev.direction === 'arrive' || (prev.remainingDistanceM !== null && prev.remainingDistanceM <= ARRIVED_DISTANCE_M)) {
+            this.arrivedUntil = this.clock() + this.arrivedHoldMs;
+            this.draw(nav.snapshot({ state: 'arrived', direction: 'arrive',
+                nextRoad: prev.nextRoad, instruction: prev.instruction }));
+            return;
+        }
+    }
+    if (!this.idleReason && this.arrivedUntil > 0 && this.clock() < this.arrivedUntil) return;
+    this.arrivedUntil = 0;
     if (!this.frame || this.lastState.state !== 'cruising') {
         this.hide(this.idleReason ? 'unavailable' : 'waiting', this.idleReason);
     }
@@ -485,6 +502,7 @@ HudEngine.prototype.handleNav = function(rawState) {
         this.endNavigation('');
         return;
     }
+    this.arrivedUntil = 0;
     this.lastNav = Date.now();
     /* 当上游未提供初始路段距离时，按当前路口跟踪初始距离以驱动进度条。 */
     if (state.state === 'navigating' && state.initialDistanceM === null && state.distanceM !== null) {
@@ -746,6 +764,11 @@ HudEngine.prototype.tick = function() {
         }).then(function() {
             self.nativeBusy = false;
         });
+    }
+    if (this.arrivedUntil > 0) {
+        if (this.clock() < this.arrivedUntil) return;
+        this.arrivedUntil = 0;
+        this.hide(this.idleReason ? 'unavailable' : 'waiting', this.idleReason);
     }
     // 巡航可独立取投屏帧，即使车机导航服务尚未返回转向。
     if (this.navBusy) return;
