@@ -28,7 +28,11 @@ version. It writes the version in, moves the CHANGELOG's `## Unreleased`
 lines under `## <version>` (leaving an empty `## Unreleased`), writes each `"requires"` of `"next"` as the version
 that component has after this release, and commits `release: <id>@<version>,
 ...`. A version stamped but not published yet keeps its number at the next
-run. An app's package tree is `package/`; the build names it
+run. This fork keeps private release floors in `release/repo.json` so its
+components stay above the upstream release line. When a changed component
+would otherwise receive a version at or below its floor, `stamp` advances it
+by one patch above that floor. Update the floor when upstream advances before
+the next release. An app's package tree is `package/`; the build names it
 `<id>@<version>` inside the package.
 
 One version has exactly one artifact. Builds run on `git archive HEAD` with

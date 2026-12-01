@@ -38,7 +38,7 @@ const path = require('path');
 const zlib = require('zlib');
 const cp = require('child_process');
 const { buildArtifact } = require('../tool_artifact.js');
-const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, releaseChangelog, plan, writePlan,
+const { components, catalogEntry, catalogTexts, retext, unmetRequires, exportHead, bumpVersion, aboveVersionFloor, releaseChangelog, plan, writePlan,
     prLabels } = require('../release.js');
 const catalog = require('../catalog.js');
 
@@ -327,6 +327,13 @@ function versionRepo() {
     const json = (id) => JSON.parse(fs.readFileSync(path.join(root, 'native', id, 'component.json'), 'utf8'));
     return { root, change, stamp, json, log: () => fs.readFileSync(path.join(root, 'native', 'a', 'CHANGELOG.md'), 'utf8') };
 }
+
+test('fork release floors stay above the upstream line', () => {
+    assert.strictEqual(aboveVersionFloor('waze-on-cluster', '0.14.24'), '0.14.26');
+    assert.strictEqual(aboveVersionFloor('waze-on-cluster', '0.14.25'), '0.14.26');
+    assert.strictEqual(aboveVersionFloor('waze-on-cluster', '0.14.26'), '0.14.26');
+    assert.strictEqual(aboveVersionFloor('robertn_waze_cluster', '0.6.39'), '0.6.40');
+});
 
 test('versions: the next version, a patch or what a label asks for', () => {
     assert.strictEqual(bumpVersion('0.6.2', 'patch'), '0.6.3');

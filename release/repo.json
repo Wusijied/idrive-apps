@@ -1,5 +1,9 @@
 {
   "unpublishedComponents": [
     "cluster-render"
-  ]
+  ],
+  "versionFloors": {
+    "robertn_waze_cluster": "0.6.39",
+    "waze-on-cluster": "0.14.25"
+  }
 }

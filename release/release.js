@@ -80,6 +80,11 @@ const APP_TREE = 'package';
 const REPO_RULES = fs.existsSync(path.join(__dirname, 'repo.json')) ? readJson(path.join(__dirname, 'repo.json')) : {};
 const UNPREFIXED_APP_IDS = REPO_RULES.unprefixedAppIds || [];
 const UNPUBLISHED_COMPONENTS = new Set(REPO_RULES.unpublishedComponents || []);
+const VERSION_FLOORS = REPO_RULES.versionFloors || {};
+if (!VERSION_FLOORS || typeof VERSION_FLOORS !== 'object' || Array.isArray(VERSION_FLOORS) ||
+    Object.keys(VERSION_FLOORS).some((id) => !SEMVER.test(VERSION_FLOORS[id]))) {
+    throw new Error('release/repo.json versionFloors must map component ids to x.y.z versions');
+}
 
 /* An app's release.json or a tool's component.json "requires" (catalog
  * schema 2): component ids, of any catalog the unit reads, to their minimum
@@ -587,6 +592,12 @@ function bumpVersion(version, level) {
     return level === 'major' ? `${major + 1}.0.0` : level === 'minor' ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
 }
 
+/* A fork release must stay above the upstream line reserved in repo.json. */
+function aboveVersionFloor(id, version) {
+    const floor = VERSION_FLOORS[id];
+    return floor && compareVersions(version, floor) <= 0 ? bumpVersion(floor, 'patch') : version;
+}
+
 function editJson(file, edit) {
     const j = readJson(file);
     edit(j);
@@ -736,7 +747,7 @@ function plan(all, ids, repo = REPO) {
         const tag = `${c.id}@${c.version}`;
         const paths = c.shipped.concat(c.listed);
         if (!tagExists(tag, repo)) {
-            out.set(c.id, { c, version: c.version, level: 'new' });
+            out.set(c.id, { c, version: aboveVersionFloor(c.id, c.version), level: 'new' });
             return;
         }
         if (cp.spawnSync('git', ['diff', '--quiet', tag, 'HEAD', '--'].concat(paths), { cwd: repo }).status === 0) {
@@ -744,7 +755,7 @@ function plan(all, ids, repo = REPO) {
         }
         const commits = git(['log', '--format=%H', `${tag}..HEAD`, '--'].concat(paths), { cwd: repo }).split('\n').filter(Boolean);
         const level = levelOf(commits, repo);
-        out.set(c.id, { c, version: bumpVersion(c.version, level), level });
+        out.set(c.id, { c, version: aboveVersionFloor(c.id, bumpVersion(c.version, level)), level });
     };
     all.filter((c) => chosen.has(c.id)).forEach(consider);
     // what a chosen component requires "next" is released with it
@@ -1036,4 +1047,4 @@ if (require.main === module) {
 }
 
 module.exports = { components, catalogTexts, retext, compareVersions, unmetRequires, catalogEntry, exportHead, bumpVersion, releaseChangelog,
-    unreleasedOf, plan, writePlan, prLabels };
+    unreleasedOf, plan, writePlan, prLabels, aboveVersionFloor };
