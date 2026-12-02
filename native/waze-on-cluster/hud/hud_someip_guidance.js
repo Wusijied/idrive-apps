@@ -83,21 +83,18 @@ function u32be(v) {
     return b;
 }
 
-function encodeQueryContent(anchorTypeId, withRoadLinks) {
+function encodeQueryContent(anchorTypeId) {
     // 与 OAP guidance_reader.js FALLBACK_CONFIG 一致：CCP 起点、maxElementCount=6、
     // includedTypes=[DESTINATIONS(2), ACTIVE_MANEUVERS(1), LANE_GUIDINGS(0), SPEED_LIMIT_ASSIST(11)]、
-    // options 默认带 ENABLE_PRIORITIZED_VIEW(5) 与 ENABLE_ROAD_LINKS_INFO(7)，被拒时自动回退仅 [5]。
+    // options=[ENABLE_PRIORITIZED_VIEW(5)]、minimumUpdateIntervalMs=500、segmentItemRasterLength=0。
     var typeId = anchorTypeId === 2 ? 2 : 1; // 实车验证：1=standardReferencePoint；失败时回退 2
-    var opts = withRoadLinks === false
-        ? Buffer.concat([u32be(4), u32be(5)])
-        : Buffer.concat([u32be(8), u32be(5), u32be(7)]);
     var viewConfig = Buffer.concat([
         u32be(4), u32be(typeId), u32be(1), // viewport.startPoint.anchorPoint = { standardReferencePoint: CCP(1) }
         u32be(0),                          // viewport.startPoint.offsets = []
         u32be(6),                          // viewport.maxElementCount = 6
         u32be(0),                          // viewport.endPoints = []
         u32be(16), u32be(2), u32be(1), u32be(0), u32be(11), // viewport.includedTypes
-        opts,                              // options
+        u32be(4), u32be(5),                // options = [ENABLE_PRIORITIZED_VIEW]
         u32be(500),                        // minimumUpdateIntervalMs = 500
         Buffer.alloc(8)                    // segmentItemRasterLength = 0.0
     ]);
@@ -207,33 +204,6 @@ function decodeLocationStreet(buf) {
     return street;
 }
 
-// 仅记录定位通道的可用性与结构特征，不输出具体经纬度。
-function probeLocationBuffer(buf) {
-    try {
-        var r = new Reader(buf);
-        var coordValid = r.u8(), heightValid = r.u8();
-        var lon = r.f64(), lat = r.f64();
-        r.u32(); r.f64(); r.f64();
-        r.u8();
-        var map = r.sub(), hasStreet = 0, textKeys = [];
-        while (map.left() > 0) {
-            var key = map.u32();
-            var orthography = map.utf8d();
-            map.utf8d(); map.utf8d();
-            if (orthography && orthography.trim()) {
-                textKeys.push(key);
-                if (key === TEXT_STREET) hasStreet = 1;
-            }
-        }
-        var nonZero = (isFinite(lon) && isFinite(lat) && (Math.abs(lon) > 1e-6 || Math.abs(lat) > 1e-6)) ? 1 : 0;
-        return 'coordValid=' + coordValid + ' nonZero=' + nonZero + ' heightValid=' + heightValid +
-            ' street=' + hasStreet + ' textKeys=' + (textKeys.length ? textKeys.join(',') : '-') +
-            ' tailBytes=' + r.left();
-    } catch (_) {
-        return null;
-    }
-}
-
 function decodeGuidanceState(buf) {
     if (buf.length !== 4) return null;
     return ['INACTIVE', 'CALCULATING_ROUTE', 'ACTIVE'][buf.readUInt32BE(0)] || null;
@@ -278,53 +248,6 @@ function decodeSpeedLimitAssist(u) {
     return null;
 }
 
-function decodeGeoCoord(r) {
-    var valid = r.u8() === 1;
-    r.u8(); // heightValid
-    var lon = r.f64(), lat = r.f64();
-    r.u32(); r.f64(); r.f64(); // height { unit, displayLength, rawLengthMeter }
-    return valid && isFinite(lon) && isFinite(lat) ? { lon: lon, lat: lat } : null;
-}
-
-function decodeRoadLink(r) {
-    r.u32(); var tileId = r.u32(); r.u16(); var linkId = r.u32(); // linkDescriptor { productId(4), tileId(4), updateRegionId(2), linkId(4) }
-    return { tileId: tileId, linkId: linkId, start: decodeGeoCoord(r), end: decodeGeoCoord(r) };
-}
-
-function headingDeg(a, b) {
-    if (!a || !b) return null;
-    var cosLat = Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
-    var dx = (b.lon - a.lon) * cosLat, dy = b.lat - a.lat;
-    if (dx * dx + dy * dy < 1e-14) return null;
-    return Math.atan2(dx, dy) * 180 / Math.PI;
-}
-
-function decodeRoadlinks(u) {
-    var len = u.body.left();
-    if (len < 218) return { present: false, typeId: u.typeId, bytes: len, turnAngleDeg: null, validCoords: 0 };
-    try {
-        var entry = decodeRoadLink(u.body);
-        var exit = decodeRoadLink(u.body);
-        var turnPt = decodeGeoCoord(u.body);
-        var validCoords = (entry.start ? 1 : 0) + (entry.end ? 1 : 0) + (exit.start ? 1 : 0) + (exit.end ? 1 : 0) + (turnPt ? 1 : 0);
-        var hIn = headingDeg(entry.start, entry.end || turnPt);
-        var hOut = headingDeg(exit.start || turnPt, exit.end);
-        var angle = null;
-        if (hIn !== null && hOut !== null) {
-            angle = hOut - hIn;
-            while (angle > 180) angle -= 360;
-            while (angle < -180) angle += 360;
-            angle = Math.round(angle * 10) / 10;
-        }
-        return {
-            present: true, typeId: u.typeId, bytes: len, turnAngleDeg: angle,
-            validCoords: validCoords, entryLinkId: entry.linkId, exitLinkId: exit.linkId
-        };
-    } catch (_) {
-        return { present: false, typeId: u.typeId, bytes: len, turnAngleDeg: null, validCoords: 0 };
-    }
-}
-
 function decodeManeuver(kind, r) {
     var uidHi = r.u32(), uidLo = r.u32();
     var uid = uidHi || uidLo ? uidHi + ':' + uidLo : '';
@@ -337,12 +260,12 @@ function decodeManeuver(kind, r) {
     var description = decodeDescription(r);   // description
     var travelTime = r.u32();                 // travelTime
     r.u32();                                  // travelTimeDelay
-    var tsOverview = r.sub();                 // trafficSegmentsInfo.overview (ArrayD)
-    var tsSegments = r.sub();                 // trafficSegmentsInfo.segments (ArrayD)
-    var guidingStep = r.u32();                // guidingStep (Enum)
+    r.sub();                                  // trafficSegmentsInfo.overview (ArrayD)
+    r.sub();                                  // trafficSegmentsInfo.segments (ArrayD)
+    r.u32();                                  // guidingStep (Enum)
     var speedLimitAssistInfo = decodeSpeedLimitAssist(r.union());
-    var combinedManeuverType = r.u32();       // combinedManeuverType (Enum)
-    var maneuverRestriction = r.u32();        // maneuverRestriction (Enum)
+    r.u32();                                  // combinedManeuverType (Enum)
+    r.u32();                                  // maneuverRestriction (Enum)
 
     var ev = {
         uid: uid,
@@ -351,12 +274,7 @@ function decodeManeuver(kind, r) {
         travelTime: travelTime,
         formattedDistance: { distance: fdDist, unit: fdUnit },
         description: description,
-        speedLimitAssistInfo: speedLimitAssistInfo,
-        guidingStep: guidingStep,
-        combinedManeuverType: combinedManeuverType,
-        maneuverRestriction: maneuverRestriction,
-        trafficOverviewBytes: tsOverview.left(),
-        trafficSegmentsBytes: tsSegments.left()
+        speedLimitAssistInfo: speedLimitAssistInfo
     };
     if (kind === 'intersection' || kind === 'branch') {
         var code = r.u32();
@@ -364,26 +282,24 @@ function decodeManeuver(kind, r) {
         if (label === undefined) throw new Error('invalid maneuver direction');
         if (kind === 'intersection') ev.direction = label;
         else ev.branchType = label;
-        ev.roadlinks = decodeRoadlinks(r.union());
-        var geom = r.u32();
-        if (geom > 31) throw new Error('invalid maneuver geometry');
-        ev.detailedGeometry = geom;
+        r.union(); // roadlinks
+        if (r.u32() > 31) throw new Error('invalid maneuver geometry');
     } else if (kind === 'laneChange') {
         var side = r.u32();
         if (side > 2) throw new Error('invalid lane change side');
         ev.changeSide = [null, 'LEFT', 'RIGHT'][side];
     } else if (kind === 'roundabout') {
-        ev.exitAngle = r.u16();
+        r.u16(); // exitAngle
         ev.exitNumber = r.u8();
         if (r.u32() > 2) throw new Error('invalid roundabout direction');
-        ev.roadlinks = decodeRoadlinks(r.union());
+        r.union(); // roadlinks
     } else if (kind === 'destinationManeuver') {
         if (r.u32() > 4) throw new Error('invalid destination side');
         var flag = r.u8();
         if (flag > 1) throw new Error('invalid destination flag');
         ev.isCheckeredFlag = flag === 1;
         r.u32(); // stopOverNumber
-        ev.roadlinks = decodeRoadlinks(r.union());
+        r.union(); // roadlinks
         r.union(); // chargingInfo
         r.union(); // poi
     } else if (kind === 'passiveManeuver') {
@@ -480,10 +396,6 @@ function decodeViewContentStruct(r, laneInfo) {
     var events = [];
     while (list.left() > 0) {
         var u = list.union();
-        if (laneInfo.rawTypes) {
-            var tk = String(u.typeId);
-            laneInfo.rawTypes[tk] = (laneInfo.rawTypes[tk] || 0) + 1;
-        }
         // Both orders occur in BMW data. Require the body's exact shape before accepting a tag.
         var kinds = [MANEUVER_BY_REVERSE[u.typeId], MANEUVER_BY_FORWARD[u.typeId]];
         for (var i = 0; i < kinds.length; i++) {
@@ -508,13 +420,13 @@ function decodeGetViewContent(buf) {
         return { error: errCode, events: [] };
     }
     var map = r.sub(); // viewContent.viewsContent: Map<Utf8D, ViewContentStruct>
-    var events = [], laneInfo = { rejected: 0, rawTypes: Object.create(null) };
+    var events = [], laneInfo = { rejected: 0 };
     while (map.left() > 0) {
         map.utf8d(); // viewId key
         events = events.concat(decodeViewContentStruct(map, laneInfo));
     }
     var currentDistances = r.left() >= 32 ? { carDistanceToFinalDestination: r.f64() } : null;
-    return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected, rawTypes: laneInfo.rawTypes };
+    return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected };
 }
 
 function decodeQueryContent(buf) {
@@ -524,12 +436,12 @@ function decodeQueryContent(buf) {
         return { error: errCode, events: [] };
     }
     var list = r.sub(); // viewContent: ArrayD<ViewContentStruct>
-    var events = [], laneInfo = { rejected: 0, rawTypes: Object.create(null) };
+    var events = [], laneInfo = { rejected: 0 };
     while (list.left() > 0) {
         events = events.concat(decodeViewContentStruct(list, laneInfo));
     }
     var currentDistances = r.left() >= 32 ? { carDistanceToFinalDestination: r.f64() } : null;
-    return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected, rawTypes: laneInfo.rawTypes };
+    return { error: 0, events: events, currentDistances: currentDistances, laneRejected: laneInfo.rejected };
 }
 
 /* ---- Native child-process reader ------------------------------------------ */
@@ -558,14 +470,9 @@ function NativeGuidanceReader(options) {
     this.locationAvailable = false;
     this.fields = Object.create(null);
     this.laneLogTimes = Object.create(null);
-    this.lastGeomSig = '';
-    this.lastLocProbe = '';
-    this.initialAnchorTypeId = o.anchorTypeId === 2 ? 2 : 1;
-    this.explicitAnchor = o.anchorTypeId !== undefined;
-    this.anchorTypeId = this.initialAnchorTypeId;
-    this.anchorLocked = this.explicitAnchor;
-    this.withRoadLinks = o.withRoadLinks !== false;
-    this.reqHex = encodeQueryContent(this.anchorTypeId, this.withRoadLinks).toString('hex');
+    this.anchorTypeId = o.anchorTypeId === 2 ? 2 : 1;
+    this.anchorLocked = o.anchorTypeId !== undefined;
+    this.reqHex = encodeQueryContent(this.anchorTypeId).toString('hex');
 }
 
 NativeGuidanceReader.prototype.supported = function() {
@@ -589,41 +496,21 @@ NativeGuidanceReader.prototype._setAvailable = function(up) {
 
 NativeGuidanceReader.prototype._setAnchor = function(anchorTypeId) {
     this.anchorTypeId = anchorTypeId;
-    this.reqHex = encodeQueryContent(anchorTypeId, this.withRoadLinks).toString('hex');
-};
-
-NativeGuidanceReader.prototype._onQueryTimeout = function() {
-    if (!this.withRoadLinks) return;
-    this.withRoadLinks = false;
-    this.anchorLocked = this.explicitAnchor;
-    this._setAnchor(this.initialAnchorTypeId);
-    this.log.warn('native guidance: queryContent timed out with ENABLE_ROAD_LINKS_INFO, falling back to base query');
+    this.reqHex = encodeQueryContent(anchorTypeId).toString('hex');
 };
 
 NativeGuidanceReader.prototype._retryAlternateAnchor = function(p, reason) {
-    if (!this.child) return false;
-    if (!this.anchorLocked) {
-        // 车机明确拒绝了当前编码，先尝试另一种 anchorTypeId 并锁定。
-        this._setAnchor(this.anchorTypeId === 2 ? 1 : 2);
-        this.anchorLocked = true;
-        this.log.warn('native guidance: ' + reason + ', retrying queryContent with anchorTypeId=' + this.anchorTypeId +
-            ' roadLinksOpt=' + (this.withRoadLinks ? 1 : 0));
-    } else if (this.withRoadLinks) {
-        // 若两种 anchorTypeId 带 ENABLE_ROAD_LINKS_INFO 都被拒，去掉该选项回退基础查询。
-        this.withRoadLinks = false;
-        this.anchorLocked = this.explicitAnchor;
-        this._setAnchor(this.initialAnchorTypeId);
-        this.log.warn('native guidance: ' + reason + ', disabling ENABLE_ROAD_LINKS_INFO and retrying anchorTypeId=' + this.anchorTypeId);
-    } else {
-        return false;
-    }
+    if (this.anchorLocked || !this.child) return false;
+    // 车机明确拒绝了当前编码，另一种就是唯一可能，直接锁定。
+    this._setAnchor(this.anchorTypeId === 2 ? 1 : 2);
+    this.anchorLocked = true;
+    this.log.warn('native guidance: ' + reason + ', retrying queryContent with anchorTypeId=' + this.anchorTypeId);
     var retryId = String(this.nextId++);
     var self = this;
     clearTimeout(p.timer);
     p.timer = setTimeout(function() {
         if (self.pending[retryId]) {
             delete self.pending[retryId];
-            self._onQueryTimeout();
             p.reject(new Error('native guidance query timed out'));
         }
     }, this.timeoutMs);
@@ -819,21 +706,13 @@ NativeGuidanceReader.prototype._onLine = function(line) {
             var getter = GUIDANCE_GETTERS[name], status = 'query-failed';
             if (parts[0] === 'reply' && parts[2] === getter.method && parts[3] === '00') {
                 try {
-                    var fieldBuf = Buffer.from(parts[4] || '', 'hex');
-                    var decodedField = getter.decode(fieldBuf);
+                    var decodedField = getter.decode(Buffer.from(parts[4] || '', 'hex'));
                     if (name === 'lanes') {
                         status = decodedField.status;
                         field.value = decodedField.row;
                     } else {
                         field.value = decodedField;
-                        if (name === 'location') {
-                            status = decodedField ? 'received' : 'empty';
-                            var lp = probeLocationBuffer(fieldBuf);
-                            if (lp && lp !== this.lastLocProbe) {
-                                this.lastLocProbe = lp;
-                                this.log.info('native location probe: ' + lp);
-                            }
-                        }
+                        if (name === 'location') status = decodedField ? 'received' : 'empty';
                     }
                 } catch (_) { status = 'decode-rejected'; }
             }
@@ -888,38 +767,6 @@ NativeGuidanceReader.prototype._onLine = function(line) {
             } else if (decoded.events.length === 0) {
                 this._diag('info', 'queryContent ok but 0 events (bytes=' + buf.length + ' head=' + hex.slice(0, 64) + ')');
             }
-            var rawTypes = decoded.rawTypes || {};
-            var typeKeys = Object.keys(rawTypes).sort(function(a, b) { return Number(a) - Number(b); });
-            var typesText = typeKeys.length ? typeKeys.map(function(k) { return k + ':' + rawTypes[k]; }).join(',') : '-';
-            var primary = null;
-            for (var gi = 0; gi < decoded.events.length; gi++) {
-                var ge = decoded.events[gi];
-                if (ge.type === 'intersection' || ge.type === 'branch' || ge.type === 'roundabout' || ge.type === 'destinationManeuver') {
-                    primary = ge;
-                    if (ge.type !== 'destinationManeuver') break;
-                }
-            }
-            if (primary || typeKeys.length > 0) {
-                var gv = primary && primary.value ? primary.value : {};
-                var rl = gv.roadlinks;
-                var rlText = !rl ? 'none' : rl.present
-                    ? ('value(angle=' + rl.turnAngleDeg + ',coords=' + rl.validCoords + '/5,in=' + rl.entryLinkId + ',out=' + rl.exitLinkId + ',bytes=' + rl.bytes + ')')
-                    : ('nil(type=' + rl.typeId + ',bytes=' + rl.bytes + ')');
-                var segText = (gv.trafficOverviewBytes || 0) + '/' + (gv.trafficSegmentsBytes || 0);
-                var gSig = [this.withRoadLinks ? 1 : 0, typesText, primary ? primary.type : '-',
-                    gv.direction || gv.branchType || '-', gv.detailedGeometry || 0, gv.exitAngle || 0,
-                    gv.guidingStep || 0, gv.combinedManeuverType || 0, gv.maneuverRestriction || 0, segText, rlText].join('|');
-                if (gSig !== this.lastGeomSig) {
-                    this.lastGeomSig = gSig;
-                    this.log.info('native guidance channels: roadLinksOpt=' + (this.withRoadLinks ? 1 : 0) +
-                        ' types=' + typesText + ' kind=' + (primary ? primary.type : '-') +
-                        ' dir=' + (gv.direction || gv.branchType || '-') +
-                        ' detailedGeometry=' + (gv.detailedGeometry || 0) + ' exitAngle=' + (gv.exitAngle || 0) +
-                        ' guidingStep=' + (gv.guidingStep || 0) + ' combined=' + (gv.combinedManeuverType || 0) +
-                        ' restriction=' + (gv.maneuverRestriction || 0) + ' trafficSeg=' + segText +
-                        ' roadlinks=' + rlText);
-                }
-            }
             if (decoded.events.length > 0) this.lastErr = '';
             clearTimeout(p.timer);
             var state = this.fields.state;
@@ -943,7 +790,6 @@ NativeGuidanceReader.prototype.read = function() {
         var timer = setTimeout(function() {
             if (self.pending[id]) {
                 delete self.pending[id];
-                self._onQueryTimeout();
                 reject(new Error('native guidance query timed out'));
             }
         }, self.timeoutMs);

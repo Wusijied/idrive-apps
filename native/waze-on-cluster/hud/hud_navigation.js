@@ -69,13 +69,6 @@
             maneuverPositionM: number(raw.maneuverPositionM), maneuverId: text(raw.maneuverId),
             roundaboutExit: raw.direction === 'roundabout' && Number.isInteger(raw.roundaboutExit) &&
                 raw.roundaboutExit > 0 && raw.roundaboutExit <= 255 ? raw.roundaboutExit : null,
-            junction: raw.junction && typeof raw.junction === 'object' && (
-                (typeof raw.junction.turnAngleDeg === 'number' && isFinite(raw.junction.turnAngleDeg)) ||
-                (Number.isInteger(raw.junction.detailedGeometry) && raw.junction.detailedGeometry > 0)
-            ) ? {
-                turnAngleDeg: typeof raw.junction.turnAngleDeg === 'number' && isFinite(raw.junction.turnAngleDeg) ? raw.junction.turnAngleDeg : null,
-                detailedGeometry: Number.isInteger(raw.junction.detailedGeometry) && raw.junction.detailedGeometry > 0 ? raw.junction.detailedGeometry : 0
-            } : null,
             initialDistanceM: number(raw.initialDistanceM), remainingDistanceM: number(raw.remainingDistanceM),
             remainingTimeS: number(raw.remainingTimeS), arrivalUnix: number(raw.arrivalUnix),
             arrivalClock: typeof raw.arrivalClock === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw.arrivalClock) ? raw.arrivalClock : '',
@@ -293,12 +286,8 @@
                 Number.isSafeInteger(event.uid) && event.uid > 0 ? String(event.uid) : '';
             var arrived = kind === 'destinationManeuver' && event.isCheckeredFlag === true &&
                 guidanceState === 'INACTIVE' && routeDistance === 0 && value === 0;
-            var rlAngle = event.roadlinks && event.roadlinks.present && typeof event.roadlinks.turnAngleDeg === 'number'
-                ? event.roadlinks.turnAngleDeg : null;
-            var geomId = Number.isInteger(event.detailedGeometry) && event.detailedGeometry > 0 ? event.detailedGeometry : 0;
-            var junction = rlAngle !== null || geomId > 0 ? { turnAngleDeg: rlAngle, detailedGeometry: geomId } : null;
             return snapshot({ state: arrived ? 'arrived' : 'navigating', source: 'BMW 导航结构化事件',
-                direction: turn, roundaboutExit: kind === 'roundabout' ? event.exitNumber : null, junction: junction,
+                direction: turn, roundaboutExit: kind === 'roundabout' ? event.exitNumber : null,
                 nextRoad: words(event.nextRoad), exitLabel: words(event.exitLabel),
                 instruction: words(event.description), distanceM: value, maneuverPositionM: position, maneuverId: uid,
                 remainingDistanceM: routeDistance === null || (routeDistance === 0 && value > 0) ? destDistance : routeDistance,

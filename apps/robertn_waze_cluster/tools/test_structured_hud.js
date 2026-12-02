@@ -1426,13 +1426,11 @@ async function main() {
     assert.strictEqual(availEngine.nativeVerified, false, 'SOME/IP 断开时应重置已验证标记');
     assert.deepStrictEqual(availEvents, [true, false]);
 
-    /* 原生 SOME/IP queryContent(0x0004) 编码、解码与 anchorTypeId / ENABLE_ROAD_LINKS_INFO 自动回退 */
+    /* 原生 SOME/IP queryContent(0x0004) 编码、解码与 anchorTypeId 自动回退 */
     const qcRev = someip.encodeQueryContent(2);
     const qcFwd = someip.encodeQueryContent(1);
-    const qcBase = someip.encodeQueryContent(1, false);
-    assert.strictEqual(qcRev.length, 72, '默认带 ENABLE_ROAD_LINKS_INFO 时请求体应为 4 + 68 字节');
-    assert.strictEqual(qcRev.readUInt32BE(0), 68, 'viewConfigs ArrayD 长度前缀应为 68');
-    assert.strictEqual(qcBase.length, 68, '关闭 ENABLE_ROAD_LINKS_INFO 时请求体应回退为 4 + 64 字节');
+    assert.strictEqual(qcRev.length, 68, 'queryContent 请求体应为 4 字节数组长度加 64 字节 viewConfig');
+    assert.strictEqual(qcRev.readUInt32BE(0), 64, 'viewConfigs ArrayD 长度前缀应为 64');
     assert.strictEqual(qcRev.readUInt32BE(4), 4, 'anchorPoint Union 体长度应为 4');
     assert.strictEqual(qcRev.readUInt32BE(8), 2, '回退倒序 anchorTypeId 应为 2');
     assert.strictEqual(qcFwd.readUInt32BE(8), 1, '默认实车正序 anchorTypeId 应为 1');
@@ -1463,48 +1461,6 @@ async function main() {
     const qcRes = await qcPromise;
     assert.strictEqual(qcRes.events.length, 1, '切换 anchorTypeId 后应正常返回解码事件');
     assert.strictEqual(qcReader.anchorTypeId, 2);
-    // 模拟两种 anchorTypeId 带 ENABLE_ROAD_LINKS_INFO 都被拒时，自动去掉该选项回退基础查询
-    {
-        const fbReqs = [];
-        const fbReader = new someip.NativeGuidanceReader({ log: quiet });
-        fbReader.child = { stdin: { write: (line) => fbReqs.push(line) } };
-        fbReader.available = true;
-        const fbPromise = fbReader.read();
-        fbReader._onLine('reply 1 0004 00 ' + u32be(2).toString('hex'));
-        fbReader._onLine('reply 2 0004 00 ' + u32be(2).toString('hex'));
-        assert.strictEqual(fbReqs.length, 3, '两种 anchorTypeId 均被拒后应去掉 ENABLE_ROAD_LINKS_INFO 重试');
-        assert(fbReqs[2].startsWith('3 4 ' + qcBase.toString('hex')), '回退请求应仅保留 ENABLE_PRIORITIZED_VIEW');
-        fbReader._onLine('reply 3 0004 00 ' + qcPayload.toString('hex'));
-        const fbRes = await fbPromise;
-        assert.strictEqual(fbRes.events.length, 1);
-        assert.strictEqual(fbReader.withRoadLinks, false);
-    }
-    // 模拟车机不回复超时：自动降级关闭 ENABLE_ROAD_LINKS_INFO，后续查询不再携带该选项
-    {
-        const toReqs = [];
-        const toReader = new someip.NativeGuidanceReader({ log: quiet, timeoutMs: 25 });
-        toReader.child = { stdin: { write: (line) => toReqs.push(line) } };
-        toReader.available = true;
-        let timedOut = false;
-        try { await toReader.read(); } catch (err) { timedOut = /timed out/.test(err.message); }
-        assert(timedOut, '无回复时应触发查询超时');
-        assert.strictEqual(toReader.withRoadLinks, false, '超时后应自动关闭 ENABLE_ROAD_LINKS_INFO');
-        const nextPromise = toReader.read();
-        assert(toReqs[1].startsWith('2 4 ' + qcBase.toString('hex')), '超时降级后的下一次查询应退回基础请求');
-        toReader._onLine('reply 2 0004 00 ' + qcPayload.toString('hex'));
-        assert.strictEqual((await nextPromise).events.length, 1);
-    }
-    // 回归：2.5D 路口图在角度缺失或与转向指令冲突时一律回退原箭头（三个风格均生效）
-    for (const style of [1, 2, 3]) {
-        const baseLeft = { state: 'navigating', direction: 'left', distanceM: 120, nextRoad: '科技园路' };
-        const classic = Buffer.from(renderer.render(baseLeft, laneFont, null, 100, style));
-        const conflict = Buffer.from(renderer.render({ ...baseLeft, junction: { turnAngleDeg: 90, detailedGeometry: 0 } }, laneFont, null, 100, style));
-        const geomOnly = Buffer.from(renderer.render({ ...baseLeft, junction: { turnAngleDeg: null, detailedGeometry: 5 } }, laneFont, null, 100, style));
-        const matched = Buffer.from(renderer.render({ ...baseLeft, junction: { turnAngleDeg: -90, detailedGeometry: 0 } }, laneFont, null, 100, style));
-        assert(conflict.equals(classic), '风格 ' + style + ' 左转指令配 +90° 冲突角时应回退原箭头');
-        assert(geomOnly.equals(classic), '风格 ' + style + ' 仅有几何编号无转角时应回退原箭头');
-        assert(!matched.equals(classic), '风格 ' + style + ' 左转指令配 -90° 一致角时应绘制透视路口');
-    }
     // 回归：无方向事件中路名含「目的地」不得误触发到达方格旗
     assert.strictEqual(nav.fromBmw({ events: [
         { intersection: { direction: { name: 'NONE' }, nextRoad: '目的地路', description: { text: '目的地路' },
