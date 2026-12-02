@@ -299,10 +299,10 @@ void AtlasScaler::scale(const uint8_t *src, std::vector<uint8_t> *dst)
     const uint8_t *round_lut = bits_ && !fade_ ? rlut_ : nullptr;
     const bool rounded = black_bg_ && key_background(d, round_lut);
     if (fade_) {
-        feather(d, dw_, dw_, dh_, yfade_, 16);
+        feather(d, dw_, dw_, dh_, yfade_, ytopfade_, 16);
         if (!cfade_.empty()) {
-            feather(du, dw_, dw_ / 2, dh_ / 2, cfade_, 128);
-            feather(dv, dw_, dw_ / 2, dh_ / 2, cfade_, 128);
+            feather(du, dw_, dw_ / 2, dh_ / 2, cfade_, ctopfade_, 128);
+            feather(dv, dw_, dw_ / 2, dh_ / 2, cfade_, ctopfade_, 128);
         }
     }
     if (radius_) {
@@ -640,26 +640,28 @@ void AtlasScaler::set_edge_fade(uint32_t px)
     if (px == fade_)
         return;
     fade_ = px;
-    yfade_.clear();
-    cfade_.clear();
-    if (px) {
-        ramp(px, &yfade_);
-        if (px / 2)
-            ramp(px / 2, &cfade_);
-    }
+    ramp(px, &yfade_);
+    ramp(px / 2, &cfade_);
+    // 顶部的转向箭头和距离靠近画面边缘，羽化宽度减半。
+    ramp(px / 2, &ytopfade_);
+    ramp(px / 4, &ctopfade_);
 }
 
 /* Rows inside the band get every pixel weighed (their row's ramp times the
  * column's); the rows between get only their left and right bands. */
 void AtlasScaler::feather(uint8_t *p, uint32_t dp, uint32_t pw, uint32_t ph, const std::vector<uint16_t> &ramp,
-                          uint8_t black)
+                          const std::vector<uint16_t> &top_ramp, uint8_t black)
 {
     const uint32_t n = (uint32_t)ramp.size();
     if (!n || n * 2 > pw || n * 2 > ph)
         return;
     for (uint32_t y = 0; y < ph; y++) {
-        const uint32_t dy = y < ph - 1 - y ? y : ph - 1 - y;
-        const uint32_t wy = dy < n ? ramp[dy] : 256;
+        const uint32_t bottom = ph - 1 - y;
+        uint32_t wy = 256;
+        if (y < top_ramp.size())
+            wy = top_ramp[y];
+        else if (bottom < n)
+            wy = ramp[bottom];
         uint8_t *row = p + (size_t)y * dp;
         for (uint32_t x = 0; x < pw; x++) {
             const uint32_t dx = x < pw - 1 - x ? x : pw - 1 - x;

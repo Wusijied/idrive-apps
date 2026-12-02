@@ -48,7 +48,7 @@ public:
      * nothing, so the picture's corners look round. Applied by scale(). */
     void set_corner_radius(uint32_t r);
 
-    /* 图像四边在 px 个输出像素内渐隐为视频黑色。0 表示关闭。 */
+    /* 图像左右和底边在 px 个输出像素内渐隐为视频黑色，顶边用半宽。0 表示关闭。 */
     void set_edge_fade(uint32_t px);
     uint32_t edge_fade() const { return fade_; }
 
@@ -85,7 +85,7 @@ private:
     static void coverage(uint32_t r, std::vector<uint16_t> *cov);
 
     static void feather(uint8_t *p, uint32_t dp, uint32_t pw, uint32_t ph, const std::vector<uint16_t> &ramp,
-                        uint8_t black);
+                        const std::vector<uint16_t> &top_ramp, uint8_t black);
     static void ramp(uint32_t px, std::vector<uint16_t> *r);
 
     uint32_t w_ = 0, h_ = 0, dw_ = 0, dh_ = 0;
@@ -97,7 +97,7 @@ private:
     std::vector<uint32_t> acc_;    /* one output row's vertical sums (scalar fallback) */
     uint32_t radius_ = 0;
     uint32_t fade_ = 0;
-    std::vector<uint16_t> yfade_, cfade_;
+    std::vector<uint16_t> yfade_, cfade_, ytopfade_, ctopfade_;
     bool black_bg_ = false;
     int bg_ = -1;   /* the background's Y, x 16 (smoothed) */
     bool key_background(uint8_t *d, const uint8_t *rlut);

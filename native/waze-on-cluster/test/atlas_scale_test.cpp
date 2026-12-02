@@ -398,6 +398,10 @@ int main()
         const size_t mid = 100 * 452;
         ok("edge fade: the edges' outermost pixels nearly black", y[mid] < 20 && y[mid + 451] < 20 && y[226] < 20 && y[199 * 452 + 226] < 20);
         ok("edge fade: the inside untouched", y[mid + 226] == 235 && y[mid + 30] == 235 && y[30 * 452 + 226] == 235);
+        ok("edge fade: the top reaches full brightness at half the other edges' width",
+           y[10 * 452 + 226] < 235 && y[15 * 452 + 226] == 235 && y[(199 - 15) * 452 + 226] < 235);
+        ok("edge fade: top chroma keeps the same narrower band",
+           u[4 * 452 + 113] < 200 && u[8 * 452 + 113] == 200 && u[(99 - 8) * 452 + 113] < 200);
         bool rising = true;
         for (uint32_t x = 1; x < 30; x++) rising = rising && y[mid + x] >= y[mid + x - 1];
         ok("edge fade: rises smoothly from the edge in", rising && y[mid + 15] > 100 && y[mid + 15] < 160);
