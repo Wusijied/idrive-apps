@@ -42,6 +42,8 @@
             alpha: alpha
         };
     }
+    // shape() 同步绘制，每行只读写当前裁剪区。所有箭头可以共用这一行。
+    var coverage = new Float32Array(W);
     // clip 可选，[x0, y0, x1, y1] 像素；只画这个矩形里的部分。
     Surface.prototype.shape = function(contours, color, clip) {
         var c0 = clip || [0, 0, W, H];
@@ -53,7 +55,7 @@
         var gradientHeight = Math.max(1, maxY - minY - 1);
         for (var y = minY; y < maxY; y++) {
             // 每行四条子扫描线，使箭头斜边在原生 HUD 分辨率上平滑。
-            var coverage = new Float32Array(W);
+            coverage.fill(0, clipX0, clipX1);
             for (var sy = 0; sy < 4; sy++) {
                 var scan = y + (sy + 0.5) / 4, intersections = [];
                 for (var c = 0; c < contours.length; c++) {
@@ -81,7 +83,7 @@
                 var g = sampleGradient(color, (y - minY) / gradientHeight);
                 rowRgb = g.rgb; rowAlpha = g.alpha;
             }
-            for (var cx = 0; cx < W; cx++) if (coverage[cx]) this.pixel(cx, y, rowRgb, coverage[cx] * rowAlpha);
+            for (var cx = clipX0; cx < clipX1; cx++) if (coverage[cx]) this.pixel(cx, y, rowRgb, coverage[cx] * rowAlpha);
         }
     };
     Surface.prototype.measure = function(str, size) {

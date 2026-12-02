@@ -412,12 +412,13 @@ HudEngine.prototype.draw = function(state, label) {
             this.log.info('loading HUD font data');
             this.font = this.fontLoader();
         }
-        var frame = Buffer.from(renderer.render(state, this.font, label, this.hudFontPct, this.hudStyle));
+        var pixels = renderer.render(state, this.font, label, this.hudFontPct, this.hudStyle);
+        var frame = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
         var changed = !this.frame || !this.frame.equals(frame);
         this.drawKey = key;
         this.lastState = state;
         this.lastLabel = label;
-        this.frame = frame;
+        if (changed) this.frame = frame;
         if (!this.output) {
             var self = this;
             var generation = this.generation;
@@ -436,7 +437,7 @@ HudEngine.prototype.draw = function(state, label) {
                 }
             }, this.layout());
         }
-        if (changed) this.output.update(frame, true);
+        if (changed) this.output.update(frame, true, true);
     } catch (err) {
         var msg = err && (err.stack || err.message) ? (err.stack || err.message) : String(err);
         this.log.error('draw failed: ' + msg);

@@ -86,7 +86,7 @@ function HudOutput(socket, keepShown, onState, log, layout) {
     this.log.info('connecting to cluster-render: ' + this.client.path);
     this.client.connect();
 }
-HudOutput.prototype.update = function(pixels, visible) {
+HudOutput.prototype.update = function(pixels, visible, immutable) {
     if (!visible) {
         if (!this.visible) return;
         this.visible = false;
@@ -95,7 +95,8 @@ HudOutput.prototype.update = function(pixels, visible) {
         // set() 缓存可见性，断连期间隐藏也能在重连时生效。
         if (this.layer) this.client.set(this.layer, { visible: false });
     } else {
-        this.frame = Buffer.from(pixels);
+        // 绘制端交付独立的只读 Buffer 时可以直接留给重连重放。其他调用者仍可改写原数组。
+        this.frame = immutable ? pixels : Buffer.from(pixels);
         this.visible = true;
         this.flush();
     }

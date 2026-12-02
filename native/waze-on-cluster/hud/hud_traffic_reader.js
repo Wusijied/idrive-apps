@@ -6,7 +6,7 @@ const { recognizeBaiduTrafficLight } = require('./hud_baidu_traffic_light.js');
 const { recognizeBaiduSpeedLimit, recognizeBaiduWhiteSigns, recognizeBaiduCameraText } = require('./hud_baidu_speed_limit.js');
 
 const open = promisify(fs.open), fstat = promisify(fs.fstat);
-const read = promisify(fs.read), readFile = promisify(fs.readFile), close = promisify(fs.close);
+const read = promisify(fs.read), close = promisify(fs.close);
 const WIDTH = 1088, HEIGHT = 480, BYTES = WIDTH * HEIGHT * 1.5;
 const POLL = 500, INTERVAL = 1000, FRESH = 2800;
 // 投屏帧过期但写帧进程这段时间内还写过帧：投屏还在，只是没有新帧可读。这时只清掉从画面识别的内容，
@@ -18,6 +18,16 @@ const STALE = Object.freeze({ trafficLight: null, speedLimitKmh: null, speedCame
 function monotonicMs() {
     const t = process.hrtime();
     return t[0] * 1000 + Math.floor(t[1] / 1000000);
+}
+
+// 用同一 fd 从当前位置读满；短帧不能把上一次留下的像素带进识别。
+async function readFully(fd, buffer) {
+    let offset = 0;
+    while (offset < buffer.length) {
+        const { bytesRead } = await read(fd, buffer, offset, buffer.length - offset, null);
+        if (!bytesRead) throw Error('incomplete frame');
+        offset += bytesRead;
+    }
 }
 
 class HudTrafficReader {
@@ -37,6 +47,7 @@ class HudTrafficReader {
     }
 
     reset(firstAllowed = this.clock()) {
+        this.frame = null;
         this.nextPoll = 0;
         this.nextParse = 0;
         this.stamp = 0;
@@ -81,10 +92,10 @@ class HudTrafficReader {
             const stat = await fstat(fd);
             const headerOnly = stat.size === this.header.length;
             if (!stat.isFile() || (!headerOnly && stat.size !== BYTES + this.header.length)) throw Error('frame size');
-            const { bytesRead } = await read(fd, this.header, 0, this.header.length, null);
+            await readFully(fd, this.header);
             if (generation !== this.generation) return null;
             const magic = this.header.toString('ascii', 0, 4);
-            if (bytesRead !== this.header.length || magic !== (headerOnly ? 'WOC0' : 'WOC1')) throw Error('frame header');
+            if (magic !== (headerOnly ? 'WOC0' : 'WOC1')) throw Error('frame header');
             const stamp = this.header.readUInt32LE(4) + this.header.readUInt32LE(8) * 0x100000000;
             if (!stamp || stamp > this.clock()) throw Error('frame age');
             if (headerOnly) {
@@ -97,7 +108,9 @@ class HudTrafficReader {
             this.aliveStamp = Math.max(this.aliveStamp, stamp);
             if (this.clock() - stamp >= FRESH) return this.stale(stamp);
             if (stamp === this.stamp) return this.result(now);
-            const bytes = await readFile(fd);
+            if (!this.frame) this.frame = Buffer.allocUnsafe(BYTES);
+            const bytes = this.frame;
+            await readFully(fd, bytes);
             if (generation !== this.generation) return null;
             if (this.clock() - stamp >= FRESH) return this.stale(stamp);
             if (this.staleLogged) {
