@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.30
+
 同步上游 0.14.25–0.14.26 与 cluster-render 0.8.19–0.8.21：时钟回拨时补丁与启动恢复仍按白名单放行(需 mgu-deploy 0.8.35)；F 系 HUD(480×240)自动适配;cluster-render 新增 cutout、服务消失前 30 秒日志与 iDrive7 计时防护。
 
 CarLife 的转向和电子眼引导行在 DLT 诊断里单独留存，不被其视频解码日志挤掉。
