@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+同步上游 0.14.25–0.14.26 与 cluster-render 0.8.19–0.8.21：时钟回拨时补丁与启动恢复仍按白名单放行(需 mgu-deploy 0.8.35)；F 系 HUD(480×240)自动适配;cluster-render 新增 cutout、服务消失前 30 秒日志与 iDrive7 计时防护。
+
+CarLife 的转向和电子眼引导行在 DLT 诊断里单独留存，不被其视频解码日志挤掉。
+
 ## 0.14.29
 
 CarLife 诊断仅保留 DLT 日志，保存日志时不再打包程序文件或收集进程、USB 与网络信息。
@@ -129,6 +133,14 @@ CarPlay 导航时，如果车机导航接口未提供当前路名，简洁 HUD �
 简洁 HUD 通过宝马导航的独立路名接口显示当前道路。车机未提供路名时继续显示转向和距离。
 
 ## 上游版本历史
+## 0.14.26
+
+The HUD map fits the F Series HUD (480x240) once the cluster renderer finds it: the map is placed again for the HUD size the renderer reports when it reconnects.
+
+## 0.14.25
+
+When the car's clock is behind the time the deploy tool last wrote the head unit's restart list (the clock was set back, or reset by a battery disconnect), CarPlay starts again after a crash, and Android Auto after it ends, instead of staying off until the next start.
+
 ## 0.14.24
 
 On cold starts where the head unit's wall clock is set a few seconds into boot, boot recovery waits briefly for the clock before counting the previous start and arming the patch, so normal parked stops with no shutdown record stay recognised and do not remove a working CarPlay or Android Auto patch.

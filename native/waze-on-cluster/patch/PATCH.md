@@ -1610,11 +1610,12 @@ and a failing patch is not tried again:
   (`aa-pending`) replaced its file is not counted: the start runs the file
   on disk, and a crash of that run counts.
 - **aapd is started again after every end** the watcher sees where recmgr
-  loaded its entry this boot: a crash, a SIGKILL `patchd` did not send, and
-  a clean exit of a run that started (`ExecMainStartTimestampMonotonic`
-  above 0), 2 s, 5 s, 15 s and 30 s after the first four ends in a row,
-  then 60 s after each one, with no limit. A run active 60 s makes the
-  next start 2 s again. A start that fails is tried again the same way.
+  loaded its entry this boot (as for CarPlay, below): a crash, a SIGKILL
+  `patchd` did not send, and a clean exit of a run that started
+  (`ExecMainStartTimestampMonotonic` above 0), 2 s, 5 s, 15 s and 30 s
+  after the first four ends in a row, then 60 s after each one, with no
+  limit. A run active 60 s makes the next start 2 s again. A start that
+  fails is tried again the same way.
 - **The patch stays off** while its record names the restore (the plan's
   record `by: "recovery"`, or an earlier release's patch record): an
   install leaves it off, unless its patch revision (`aapd_patch.js`
@@ -1939,7 +1940,10 @@ patch at once, whatever the count; this boot's crashes and starts are also
 kept in memory, so an unwritable state file does not lift the start limit.
 
 Otherwise the watcher only records the crash, and the boot step restores at
-the next start. Where recmgr loaded its `carplay` entry this boot and the
+the next start. Where recmgr loaded its `carplay` entry this boot (as
+`patchd` decides it, or the list stands as the deploy tool's
+`recmgr-seen.json` notes it in an earlier boot, whatever the clock says:
+after an end recmgr did not allow, the head unit restarts anyway) and the
 head unit stays up, for a patch at `fails` plus this start's crashes at the
 threshold the watcher restores the original, then starts CarPlay with
 `systemctl start carplay.service`, 5 s, 15 s and 60 s after a crash, at

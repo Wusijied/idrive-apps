@@ -587,6 +587,22 @@ void Server::accept_client(int64_t)
     }
 }
 
+void Server::close_clients_on(int target)
+{
+    const TargetSpec &spec = slots_->targets()[target];
+    /* and a client that has said hello and has nothing yet: its next layer
+     * may be on target, laid out for the size its hello said */
+    for (Client &c : clients_)
+        if (!c.closing && (comp_->uses(c.id, target) || (!c.app.empty() && c.refs.empty() && c.assets.empty()))) {
+            log_info("client %llu (%s): closed: target %s is %ux%u in slot 0x%llx now; it connects again with that in "
+                     "its hello",
+                     (unsigned long long)c.id, c.app.empty() ? "?" : c.app.c_str(), spec.name.c_str(), spec.width,
+                     spec.height, (unsigned long long)spec.slot);
+            c.closing = true;
+            status_gen_++;
+        }
+}
+
 void Server::drop_client(size_t i)
 {
     Client &c = clients_[i];
@@ -948,6 +964,7 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
                                  {"text", comp_->texts() ? "1" : "0"},
                                  {"scene_anim", comp_->sequences() ? "1" : "0"},
                                  {"over_order", "1"},
+                                 {"cutout", comp_->cutouts() ? "1" : "0"},
 #ifdef __linux__
                                  {"shm_frames", "1"},
                                  {"bin_slot", "1"},
@@ -987,6 +1004,10 @@ void Server::on_json(Client &c, const std::string &body, int64_t now_ms)
     }
     if (op == "scene") {
         op_scene(c, j);
+        return;
+    }
+    if (op == "cutout") {
+        op_cutout(c, j);
         return;
     }
     double ref_d = 0;
@@ -1342,6 +1363,47 @@ void Server::op_font(Client &c, const cr::Json &j)
         return;
     }
     c.assets[ref] = id;
+}
+
+/* {op: "cutout", target, id, x, y, w, h}: none of the service's layers on
+ * the target draw inside the rect (a pop-up of the display's own shows
+ * through); without w and h, or with either 0, the client's cut-out id goes
+ * (PROTOCOL.md "Cut-outs"). */
+void Server::op_cutout(Client &c, const cr::Json &j)
+{
+    const int target = slots_->index(str(j, "target"));
+    if (target < 0 || !slots_->targets()[target].follows.empty()) {
+        error(c, "cutout", 0, "unknown target " + str(j, "target"));
+        return;
+    }
+    const TargetSpec &spec = slots_->targets()[target];
+    double id = 0, x = 0, y = 0, w = 0, h = 0;
+    std::string err;
+    if (!num(j, "id", 0, 255, &id, &err) || !num(j, "x", 0, spec.width, &x, &err) ||
+        !num(j, "y", 0, spec.height, &y, &err) || !num(j, "w", 0, spec.width, &w, &err) ||
+        !num(j, "h", 0, spec.height, &h, &err)) {
+        error(c, "cutout", 0, err);
+        return;
+    }
+    if (id != (double)(int)id) {
+        error(c, "cutout", 0, "id is a whole number from 0 to 255");
+        return;
+    }
+    Rect r;
+    r.x = (int32_t)x;
+    r.y = (int32_t)y;
+    r.w = std::min((uint32_t)w, spec.width - (uint32_t)r.x);
+    r.h = std::min((uint32_t)h, spec.height - (uint32_t)r.y);
+    const bool on = r.w && r.h;
+    if (!comp_->cutout(c.id, target, (uint32_t)id, on ? &r : nullptr, &err)) {
+        error(c, "cutout", 0, err);
+        return;
+    }
+    log_info("client %llu (%s): target %s cut-out %u %s", (unsigned long long)c.id, c.app.c_str(), spec.name.c_str(),
+             (unsigned)id,
+             on ? (std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" +
+                   std::to_string(r.h)).c_str()
+                : "off");
 }
 
 void Server::op_asset(Client &c, const cr::Json &j)
@@ -2070,7 +2132,7 @@ std::string Server::status_key(int64_t now_ms) const
 std::string Server::format_status(int64_t now_ms, bool live) const
 {
     std::string s;
-    char line[320];
+    char line[512];
     const Governor &gov = comp_->governor();
     char configured[64] = "";
     if (gov.ceiling() < gov.max())
@@ -2087,11 +2149,19 @@ std::string Server::format_status(int64_t now_ms, bool live) const
         const TargetSpec &spec = slots_->targets()[t];
         const TargetStatus &st = slots_->status((int)t);
         const std::string rendering = live ? slots_->rendering_text((int)t, now_ms) : slots_->rendering_state((int)t);
-        std::snprintf(line, sizeof line, "target %s: slot 0x%llx scene 0x%llx %ux%u: %s%s%s%s%s%s%s\n",
+        /* Alternate slot (slots.h): still to come, or taken. */
+        char alt[96] = "";
+        if (spec.alt_slot)
+            std::snprintf(alt, sizeof alt, " (auto: 0x%llx %ux%u once the slot table has it enabled and 0x%llx not)",
+                          (unsigned long long)spec.alt_slot, spec.alt_width, spec.alt_height,
+                          (unsigned long long)spec.slot);
+        else if (spec.alt_from)
+            std::snprintf(alt, sizeof alt, " (auto: moved from 0x%llx)", (unsigned long long)spec.alt_from);
+        std::snprintf(line, sizeof line, "target %s: slot 0x%llx scene 0x%llx %ux%u: %s%s%s%s%s%s%s%s\n",
                       spec.name.c_str(), (unsigned long long)spec.slot, (unsigned long long)spec.scene_id, spec.width,
                       spec.height, target_state_name(st.state), st.holder != Holder::None ? " (" : "",
                       st.holder != Holder::None ? holder_name(st.holder) : "", st.holder != Holder::None ? ")" : "",
-                      st.reason.empty() ? "" : (" " + st.reason).c_str(), rendering.empty() ? "" : "; ",
+                      st.reason.empty() ? "" : (" " + st.reason).c_str(), alt, rendering.empty() ? "" : "; ",
                       rendering.c_str());
         s += line;
         if (const CompositeVideo *cv = comp_->composite((int)t)) {

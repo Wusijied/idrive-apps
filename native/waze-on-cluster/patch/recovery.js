@@ -846,7 +846,7 @@ function Recovery(opts) {
     this._systemState = opts.systemState || realSystemState;
     this._start = opts.start || function (cb) { startTarget(t, cb); };
     this._alive = opts.alive || function (pid) { return exists(path.join(PROC, String(pid))); };
-    this._recmgrLoaded = opts.recmgrLoaded || recmgr.recmgrLoaded;
+    this._recmgrLoaded = opts.recmgrLoaded || recmgr.recmgrLoadedOrSeen;
     this._lock = opts.lock || lock;
     this._now = opts.now || monoMs;
     this._wall = opts.wall || Date.now;

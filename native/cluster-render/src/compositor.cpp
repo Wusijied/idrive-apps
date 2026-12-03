@@ -27,6 +27,15 @@ void main() {
     gl_Position = u_mvp * vec4(a_position, 0.0, 1.0);
 })";
 
+namespace {
+/* A cut-out's quad: its colour is never written. */
+const char *const kCutFragmentShader = R"(#version 100
+precision mediump float;
+void main() {
+    gl_FragColor = vec4(0.0);
+})";
+}  // namespace
+
 std::vector<int> plan_passes(const std::vector<bool> &views)
 {
     std::vector<int> pass(views.size());
@@ -125,6 +134,7 @@ Compositor::~Compositor()
     if (sdf_fx_) gpu_->drop_effect(sdf_fx_);
     for (int fx : edge_fx_)
         if (fx) gpu_->drop_effect(fx);
+    if (cut_fx_) gpu_->drop_effect(cut_fx_);
 }
 
 bool Compositor::init(std::string *err)
@@ -1882,9 +1892,74 @@ void Compositor::remove(uint64_t owner, uint32_t id)
         reconcile();
 }
 
+bool Compositor::cutout(uint64_t owner, int target, uint32_t id, const Rect *r, std::string *err)
+{
+    if (!gpu_->cutouts()) {
+        *err = "this display can't cut layers";
+        return false;
+    }
+    if (target < 0 || (size_t)target >= targets_.size()) {
+        *err = "unknown target";
+        return false;
+    }
+    Target &t = targets_[target];
+    const std::pair<uint64_t, uint32_t> key(owner, id);
+    auto it = t.cuts.find(key);
+    if (!r || !r->w || !r->h) {
+        if (it == t.cuts.end())
+            return true;
+        const Rect was = it->second;
+        t.cuts.erase(it);
+        if (apply_cuts(t))
+            return true;
+        t.cuts[key] = was;
+        apply_cuts(t);
+        *err = "the display refused the cut-outs";
+        return false;
+    }
+    if (it == t.cuts.end() && t.cuts.size() >= kMaxCutouts) {
+        *err = "a target takes at most " + std::to_string(kMaxCutouts) + " cut-outs";
+        return false;
+    }
+    /* Its effect compiled at the first cut-out: a service never asked for
+     * one drives the display exactly as before. */
+    if (!cut_fx_ && !(cut_fx_ = gpu_->effect(kQuadVertexShader, kCutFragmentShader, err)))
+        return false;
+    const bool had = it != t.cuts.end();
+    const Rect was = had ? it->second : Rect();
+    t.cuts[key] = *r;
+    if (apply_cuts(t))
+        return true;
+    if (had)
+        t.cuts[key] = was;
+    else
+        t.cuts.erase(key);
+    apply_cuts(t);
+    *err = "the display refused the cut-outs";
+    return false;
+}
+
+bool Compositor::apply_cuts(Target &t)
+{
+    if (!t.graph)
+        return true;   /* given to the target's next scene (publish()) */
+    std::vector<Rect> rects;
+    for (const auto &kv : t.cuts)
+        rects.push_back(kv.second);
+    t.dirty = true;
+    return t.graph->cutout(cut_fx_, rects);
+}
+
 void Compositor::remove_owner(uint64_t owner)
 {
     mark_arrangement_dirty();
+    for (Target &t : targets_) {
+        const size_t n = t.cuts.size();
+        for (auto it = t.cuts.begin(); it != t.cuts.end();)
+            it = it->first.first == owner ? t.cuts.erase(it) : std::next(it);
+        if (t.cuts.size() != n && !apply_cuts(t))
+            log_warn("compositor: a client's cut-outs went, the display refused the rest");
+    }
     /* Layers first, those in canvases before the stack's: then no layer
      * samples the assets and canvases. */
     std::vector<uint32_t> ids;
@@ -1929,6 +2004,42 @@ void Compositor::remove_owner(uint64_t owner)
         it = layer_hosts_.erase(it);
         host_serial_++;
     }
+}
+
+bool Compositor::uses(uint64_t owner, int target) const
+{
+    /* a layer on it, or placed elsewhere by a host of it (its producer's mark) */
+    const std::string &name = slots_->targets()[target].name;
+    const auto on = [&](const Entry &e) {
+        return e.owner == owner && (e.layer->target() == target || e.layer->params.hosted == name);
+    };
+    for (const auto &kv : layers_)
+        if (on(kv.second))
+            return true;
+    for (const auto &kv : canvases_) {
+        if (kv.second.owner == owner && kv.second.canvas->target() == target)
+            return true;
+        for (const auto &l : kv.second.layers)
+            if (on(l.second))
+                return true;
+    }
+    for (const auto &kv : assets_)
+        if (kv.second.owner == owner && kv.second.asset->target() == target)
+            return true;
+    for (const auto &kv : values_)
+        if (kv.second.owner == owner && kv.second.target == target)
+            return true;
+    for (const auto &kv : scenes_)
+        if (kv.second.owner == owner && (kv.second.target == target || kv.second.hosts.count(target)))
+            return true;
+    for (const auto &kv : layer_hosts_)
+        if (kv.first.second == owner && (kv.first.first == target || kv.second.into == target))
+            return true;
+    if (target >= 0 && (size_t)target < targets_.size())
+        for (const auto &kv : targets_[target].cuts)
+            if (kv.first.first == owner)
+                return true;
+    return false;
 }
 
 bool Compositor::arrangement_needed(int64_t now_ms) const
@@ -3324,6 +3435,8 @@ bool Compositor::publish(const TargetSpec &spec, std::string *err)
     }
     t.tag = 0;
     t.flush_failing = false;
+    if (!t.cuts.empty() && !apply_cuts(t))   /* cut-outs are kept across scenes */
+        log_warn("target %s: the new scene refused the cut-outs", spec.name.c_str());
     /* A new scene shows nothing until its first flush. */
     t.flushed_fade = t.applied;
     t.fade_held = false;
