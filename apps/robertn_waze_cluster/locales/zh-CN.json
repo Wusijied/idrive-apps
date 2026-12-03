@@ -121,6 +121,8 @@
     "Style 3": "风格 3",
     "Position target": "Position target",
     "Turn indicator": "Turn indicator",
-    "Arrival time": "Arrival time"
+    "Arrival time": "Arrival time",
+    "Cluster turn indicator": "仪表盘转向提示",
+    "Cluster arrival time": "仪表盘到达时间"
   }
 }

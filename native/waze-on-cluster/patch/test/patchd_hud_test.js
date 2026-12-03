@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* patchd's map settings ({"cmd":"cluster"}, "hud", "hud-size", "hud-pos",
- * "hud-keep-shown"):
+/* patchd's map settings (cluster/HUD visibility, map and prompt positions,
+ * size, keep-shown and fade):
  * each saved in map.state.conf for the render's next start, replacing an
  * earlier value and keeping the other lines, waze-on-cluster.local.conf
  * untouched; a bad value is refused and nothing written. A burst of changes
@@ -150,7 +150,7 @@ function ok(name, cond) {
     ok('the ETA position does not replace the turn prompt position', r.ok && r.hud_eta_offset_x === -30 && r.hud_eta_offset_y === 10 &&
         /hud_turn_offset_x = 20\nhud_turn_offset_y = -10\nhud_eta_offset_x = -30\nhud_eta_offset_y = 10\n$/.test(fs.readFileSync(STATE, 'utf8')));
     state = fs.readFileSync(STATE, 'utf8');
-    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'turn', hud_x: 201, hud_y: -10 });
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'turn', hud_x: 241, hud_y: -10 });
     ok('a prompt position outside its visible area is refused', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
     r = await ask({ cmd: 'hud-prompt-pos', prompt: 'unknown', hud_x: 0, hud_y: 0 });
     ok('an unknown prompt is refused without changing settings', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
@@ -162,6 +162,13 @@ function ok(name, cond) {
     state = fs.readFileSync(STATE, 'utf8');
     r = await ask({ cmd: 'hud-keep-shown', on: '1' });
     ok('a keep-shown that is not 0 or 1 is refused, nothing written', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'cluster-turn', hud_x: 70, hud_y: -18 });
+    ok('the cluster turn prompt position is saved independently', r.ok && r.cluster_turn_offset_x === 70 && r.cluster_turn_offset_y === -18);
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'cluster-eta', hud_x: -90, hud_y: 28 });
+    ok('the cluster ETA position is saved independently', r.ok && r.cluster_eta_offset_x === -90 && r.cluster_eta_offset_y === 28);
+    state = fs.readFileSync(STATE, 'utf8');
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'cluster-turn', hud_x: 761, hud_y: 0 });
+    ok('a cluster prompt position outside the panel is refused', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
     r = await ask({ cmd: 'hud-fade', hud_edge_fade_pct: 15 });
     state = fs.readFileSync(STATE, 'utf8');
     ok('保存 HUD 羽化档位', r.ok && r.hud_edge_fade_pct === 15 && /hud_edge_fade_pct = 15\n/.test(state));

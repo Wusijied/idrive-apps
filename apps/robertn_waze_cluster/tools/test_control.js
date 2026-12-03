@@ -551,6 +551,31 @@ test('HUD turn and ETA prompts have independent saved positions', async (render,
     c.close();
 });
 
+test('cluster turn and ETA prompts move independently while the HUD is off', async (render, patch) => {
+    render.hud = 0; patch.map.hud = 0; render.cluster = 1; patch.map.cluster = 1;
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    c.showStored(patch.map, false);
+    await until('cluster prompt positions ready', () => c.canMoveHudPrompt('cluster-turn') && c.canMoveHudPrompt('cluster-eta'));
+    assert.strictEqual(c.canChangeHudSize(), false, 'HUD map remains off');
+    c.moveHud('right', 'cluster-turn');
+    c.moveHud('down', 'cluster-turn');
+    await until('cluster turn position saved', () =>
+        patch.map.cluster_turn_offset_x === 10 && patch.map.cluster_turn_offset_y === 10);
+    c.moveHud('left', 'cluster-eta');
+    c.moveHud('up', 'cluster-eta');
+    await until('cluster ETA position saved', () =>
+        patch.map.cluster_eta_offset_x === -10 && patch.map.cluster_eta_offset_y === -10);
+    assert.deepStrictEqual(c.hudPromptOffset('cluster-turn'), [10, 10]);
+    assert.deepStrictEqual(c.hudPromptOffset('cluster-eta'), [-10, -10]);
+    c.centreHud('cluster-turn');
+    await until('cluster turn prompt reset', () =>
+        patch.map.cluster_turn_offset_x === 0 && patch.map.cluster_turn_offset_y === 0);
+    assert.deepStrictEqual(c.hudPromptOffset('cluster-eta'), [-10, -10], 'resetting one prompt preserves the other');
+    c.close();
+});
+
 test('a page opened while the map is up reads it, again after closing', async (render, patch) => {
     patch.res = SIZE;
     patch.safe = SAFE;

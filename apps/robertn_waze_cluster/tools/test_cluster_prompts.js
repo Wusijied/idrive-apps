@@ -22,6 +22,8 @@ assert.strictEqual(frames.turn.length, prompts.turnWidth * prompts.turnHeight * 
 assert.strictEqual(frames.eta.length, prompts.etaWidth * prompts.etaHeight * 4);
 assert(frames.turn.some((value, i) => i % 4 === 3 && value > 0), 'turn card has visible pixels');
 assert(frames.eta.some((value, i) => i % 4 === 3 && value > 0), 'ETA capsule has visible pixels');
+assert.strictEqual(frames.turn[3], 0, 'turn prompt background remains transparent');
+assert.strictEqual(frames.eta[3], 0, 'ETA prompt background remains transparent');
 
 const inactive = prompts.render(nav.snapshot({ state: 'inactive' }), font, 1800000000000);
 assert.strictEqual(inactive.showTurn, false);
@@ -52,6 +54,11 @@ assert.deepStrictEqual(fakeRender.layers.map(layer => [layer.target, layer.x, la
     ['panel', 760, 18, prompts.turnWidth, prompts.turnHeight],
     ['panel', 700, 628, prompts.etaWidth, prompts.etaHeight]
 ]);
+output.setPromptPositions(40, -10, -20, 15, 0, 0, 0, 0);
+assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.x === 800 && change.changes.y === 8),
+    'cluster turn prompt moves independently');
+assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.x === 680 && change.changes.y === 643),
+    'cluster ETA prompt moves independently');
 output.update(route, font);
 assert.strictEqual(fakeRender.frames.length, 2, 'both prompt layers receive image pixels');
 assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.visible));
@@ -59,12 +66,16 @@ assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visi
 output.update(null, font);
 assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.visible === false));
 assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visible === false));
-output.setHudPositions(30, -10, -20, 15);
+output.setHudPositions(30, -10, -20, 10);
 output.setHudEnabled(true);
 assert.deepStrictEqual(fakeRender.layers.slice(2).map(layer => [layer.target, layer.x, layer.y, layer.w, layer.h]), [
-    ['hud', 230, 2, prompts.turnWidth, prompts.turnHeight],
-    ['hud', 120, 416, prompts.etaWidth, prompts.etaHeight]
+    ['hud', 270, 2, 320, 80],
+    ['hud', 172, 426, 416, 52]
 ], 'HUD prompts use separate in-bounds positions');
+assert.deepStrictEqual(fakeRender.layers.slice(2).map(layer => [layer.iw, layer.ih, layer.sampling]), [
+    [prompts.turnWidth, prompts.turnHeight, 'bilinear'],
+    [prompts.etaWidth, prompts.etaHeight, 'bilinear']
+], 'smaller HUD prompt layers scale the original pixels smoothly');
 fakeRender.frames.length = 0;
 output.update(route, font);
 assert.strictEqual(fakeRender.frames.length, 4, 'each panel and HUD overlay receives navigation pixels');
@@ -82,15 +93,23 @@ const engine = new HudEngine({
         updates: [], closed: false, panelEnabled: false, hudEnabled: false,
         setPanelEnabled(value) { this.panelEnabled = value; },
         setHudEnabled(value) { this.hudEnabled = value; },
-        setHudPositions(x, y, etaX, etaY) { this.hudTurnOffsetX = x; this.hudTurnOffsetY = y; this.hudEtaOffsetX = etaX; this.hudEtaOffsetY = etaY; },
+        setPromptPositions(clusterX, clusterY, clusterEtaX, clusterEtaY, x, y, etaX, etaY) {
+            this.clusterTurnOffsetX = clusterX; this.clusterTurnOffsetY = clusterY;
+            this.clusterEtaOffsetX = clusterEtaX; this.clusterEtaOffsetY = clusterEtaY;
+            this.hudTurnOffsetX = x; this.hudTurnOffsetY = y; this.hudEtaOffsetX = etaX; this.hudEtaOffsetY = etaY;
+        },
         update(state) { this.updates.push(state); },
         close() { this.closed = true; }
     })
 });
-engine.settings({ cluster: 1, hud: 0, hud_simple: 0 });
+engine.settings({ cluster: 1, hud: 0, hud_simple: 0, cluster_turn_offset_x: 30, cluster_eta_offset_y: -20 });
 assert.strictEqual(engine.shouldRun(), true, 'cluster map enables background navigation');
 engine.handleNav(route);
 assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1].direction, 'left');
+assert.deepStrictEqual([panelOutput.clusterTurnOffsetX, panelOutput.clusterEtaOffsetY], [30, -20]);
+engine.settings({ cluster: 1, hud: 0, hud_simple: 0, cluster_turn_offset_x: 45, cluster_eta_offset_y: -30 });
+assert.deepStrictEqual([panelOutput.clusterTurnOffsetX, panelOutput.clusterEtaOffsetY], [45, -30],
+    'position-only settings updates move live cluster layers');
 engine.handleNav(nav.snapshot({ state: 'inactive' }));
 assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1], null, 'navigation end clears prompts');
 engine.settings({ cluster: 0, hud: 0, hud_simple: 0 });

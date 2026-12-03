@@ -115,8 +115,16 @@ const SHOWN_ON = ['cluster', 'hud', 'both', 'simple', 'off'];
  * HUD_ASKED_MS has passed, the render reconnects or patchd fails to save the size; then the render's own. */
 const HUD_MOVE_PX = 10, HUD_MOVE_MAX = 400, HUD_ASKED_MS = 300;
 const HUD_PROMPT_LIMITS = {
-    turn: { x: [-200, 200], y: [-12, 368] },
-    eta: { x: [-140, 140], y: [-404, 12] }
+    turn: { x: [-240, 240], y: [-12, 388] },
+    eta: { x: [-192, 192], y: [-416, 12] },
+    'cluster-turn': { x: [-760, 760], y: [-18, 602] },
+    'cluster-eta': { x: [-700, 700], y: [-628, 28] }
+};
+const PROMPT_POSITION_KEYS = {
+    turn: ['hud_turn_offset_x', 'hud_turn_offset_y'],
+    eta: ['hud_eta_offset_x', 'hud_eta_offset_y'],
+    'cluster-turn': ['cluster_turn_offset_x', 'cluster_turn_offset_y'],
+    'cluster-eta': ['cluster_eta_offset_x', 'cluster_eta_offset_y']
 };
 const HUD_FADES = [0, 8, 15, 25];
 const HUD_FONT_PCTS = [100, 110, 120, 130, 140, 150, 90];
@@ -944,15 +952,19 @@ class WazeClusterControl extends EventEmitter {
         }
     }
     canMoveHudPrompt(target) {
-        return (target === 'turn' || target === 'eta') && this.shownOn() !== 'simple' &&
-            this.canChangeHudSize() && !!this._promptSettings && this.hudPromptOffset(target) !== null;
+        if (!PROMPT_POSITION_KEYS[target] || !this._promptSettings) return false;
+        if (target === 'cluster-turn' || target === 'cluster-eta') {
+            return this.canChooseShownOn() && this.clusterOn() === true && this.hudPromptOffset(target) !== null;
+        }
+        return this.shownOn() !== 'simple' && this.canChangeHudSize() && this.hudPromptOffset(target) !== null;
     }
     hudPromptOffset(target) {
-        if (target !== 'turn' && target !== 'eta') return null;
+        const keys = PROMPT_POSITION_KEYS[target];
+        if (!keys) return null;
         const asked = this._askedPromptPos[target];
         if (asked) return asked;
         const s = this._promptSettings;
-        const x = s && s[`hud_${target}_offset_x`], y = s && s[`hud_${target}_offset_y`];
+        const x = s && s[keys[0]], y = s && s[keys[1]];
         return Number.isInteger(x) && Number.isInteger(y) ? [x, y] : null;
     }
     _moveHudPrompt(dir, target) {
@@ -974,9 +986,10 @@ class WazeClusterControl extends EventEmitter {
     _notePromptSettings(settings) {
         if (!settings || typeof settings !== 'object') return;
         this._promptSettings = settings;
-        ['turn', 'eta'].forEach((target) => {
+        Object.keys(PROMPT_POSITION_KEYS).forEach((target) => {
             const asked = this._askedPromptPos[target];
-            if (asked && settings[`hud_${target}_offset_x`] === asked[0] && settings[`hud_${target}_offset_y`] === asked[1]) {
+            const keys = PROMPT_POSITION_KEYS[target];
+            if (asked && settings[keys[0]] === asked[0] && settings[keys[1]] === asked[1]) {
                 delete this._askedPromptPos[target];
             }
         });

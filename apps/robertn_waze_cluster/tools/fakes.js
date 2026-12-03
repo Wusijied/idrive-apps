@@ -252,6 +252,7 @@ class FakePatch extends LineServer {
         this.holdAa = false;       /* an Android Auto change stays busy until releaseAa(failure) */
         this.releaseAa = null;
         this.map = { cluster: 1, hud: 0, hud_width_pct: 0, hud_offset_x: 0, hud_offset_y: 0, hud_keep_shown: 0,
+            cluster_turn_offset_x: 0, cluster_turn_offset_y: 0, cluster_eta_offset_x: 0, cluster_eta_offset_y: 0,
             hud_turn_offset_x: 0, hud_turn_offset_y: 0, hud_eta_offset_x: 0, hud_eta_offset_y: 0,
             hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0, hud_simple_font_pct: 0, hud_simple_style: 1 };
         this.shared = null;
@@ -372,8 +373,13 @@ class FakePatch extends LineServer {
             if ('hud_simple' in this.map) this._send(socket, { ev: 'map-settings', settings: this.map });
             return;
         }
+        const promptKeys = {
+            turn: ['hud_turn_offset_x', 'hud_turn_offset_y'], eta: ['hud_eta_offset_x', 'hud_eta_offset_y'],
+            'cluster-turn': ['cluster_turn_offset_x', 'cluster_turn_offset_y'],
+            'cluster-eta': ['cluster_eta_offset_x', 'cluster_eta_offset_y']
+        };
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
-            'hud-prompt-pos': [`hud_${msg.prompt}_offset_x`, `hud_${msg.prompt}_offset_y`],
+            'hud-prompt-pos': promptKeys[msg.prompt],
             'hud-simple-size': ['hud_simple_width_pct'], 'hud-simple-pos': ['hud_simple_offset_x', 'hud_simple_offset_y'],
             'hud-simple-font': ['hud_simple_font_pct'], 'hud-simple-style': ['hud_simple_style'],
             'hud-keep-shown': ['hud_keep_shown'], 'hud-fade': ['hud_edge_fade_pct'] };

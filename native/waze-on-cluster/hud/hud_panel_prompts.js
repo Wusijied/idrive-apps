@@ -111,7 +111,6 @@ function render(state, font, now) {
     var hasTurn = !!state && state.state === 'navigating' &&
         !!(state.direction || state.distanceM !== null || state.nextRoad || state.instruction);
     if (hasTurn) {
-        turn.roundRect(0, 0, TURN_W, TURN_H, 18, [9, 15, 22], 0.88);
         turn.arrow(state.direction, 16, 18, 64);
         var distance = distanceText(state.distanceM);
         turn.text(distance, 94, 12, 38, [255, 255, 255], 286);
@@ -124,7 +123,6 @@ function render(state, font, now) {
     var etaText = [etaTime ? 'ETA ' + etaTime : '', remainTime, remainDistance].filter(Boolean).join(' · ');
     var hasEta = !!etaText;
     if (hasEta) {
-        eta.roundRect(0, 0, ETA_W, ETA_H, 22, [9, 15, 22], 0.88);
         eta.text(etaText, 18, 13, 26, [255, 255, 255], ETA_W - 36);
     }
     return { turn: turn.pixels, eta: eta.pixels, showTurn: hasTurn, showEta: hasEta };

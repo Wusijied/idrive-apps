@@ -178,6 +178,10 @@ function HudEngine(options) {
     this.panelOutput = null;
     this.clusterPromptsEnabled = false;
     this.hudPromptsEnabled = false;
+    this.clusterTurnOffsetX = 0;
+    this.clusterTurnOffsetY = 0;
+    this.clusterEtaOffsetX = 0;
+    this.clusterEtaOffsetY = 0;
     this.hudTurnOffsetX = 0;
     this.hudTurnOffsetY = 0;
     this.hudEtaOffsetX = 0;
@@ -233,7 +237,11 @@ HudEngine.prototype.updatePanelPrompts = function(state) {
     try {
         if (!this.font) this.font = this.fontLoader();
         if (!this.panelOutput) this.panelOutput = this.panelOutputFactory();
-        if (typeof this.panelOutput.setHudPositions === 'function') {
+        if (typeof this.panelOutput.setPromptPositions === 'function') {
+            this.panelOutput.setPromptPositions(this.clusterTurnOffsetX, this.clusterTurnOffsetY,
+                this.clusterEtaOffsetX, this.clusterEtaOffsetY, this.hudTurnOffsetX, this.hudTurnOffsetY,
+                this.hudEtaOffsetX, this.hudEtaOffsetY);
+        } else if (typeof this.panelOutput.setHudPositions === 'function') {
             this.panelOutput.setHudPositions(this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY);
         }
         if (typeof this.panelOutput.setPanelEnabled === 'function') this.panelOutput.setPanelEnabled(this.clusterPromptsEnabled);
@@ -304,12 +312,18 @@ HudEngine.prototype.settings = function(settings) {
     var prevSupport = this.supported;
     var prevClusterPrompts = this.clusterPromptsEnabled;
     var prevHudPrompts = this.hudPromptsEnabled;
+    var prevPromptPositions = [this.clusterTurnOffsetX, this.clusterTurnOffsetY, this.clusterEtaOffsetX, this.clusterEtaOffsetY,
+        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY].join(',');
     var prevKeepShown = this.keepShown;
     var prevLayout = [this.hudWidthPct, this.hudOffsetX, this.hudOffsetY].join(',');
     var prevFont = this.hudFontPct;
     var prevStyle = this.hudStyle;
     this.clusterPromptsEnabled = !!settings && (settings.cluster === 1 || settings.cluster === true);
     this.hudPromptsEnabled = !!settings && settings.hud === 1 && settings.hud_simple !== 1;
+    this.clusterTurnOffsetX = settings && Number.isInteger(settings.cluster_turn_offset_x) ? settings.cluster_turn_offset_x : 0;
+    this.clusterTurnOffsetY = settings && Number.isInteger(settings.cluster_turn_offset_y) ? settings.cluster_turn_offset_y : 0;
+    this.clusterEtaOffsetX = settings && Number.isInteger(settings.cluster_eta_offset_x) ? settings.cluster_eta_offset_x : 0;
+    this.clusterEtaOffsetY = settings && Number.isInteger(settings.cluster_eta_offset_y) ? settings.cluster_eta_offset_y : 0;
     this.hudTurnOffsetX = settings && Number.isInteger(settings.hud_turn_offset_x) ? settings.hud_turn_offset_x : 0;
     this.hudTurnOffsetY = settings && Number.isInteger(settings.hud_turn_offset_y) ? settings.hud_turn_offset_y : 0;
     this.hudEtaOffsetX = settings && Number.isInteger(settings.hud_eta_offset_x) ? settings.hud_eta_offset_x : 0;
@@ -352,6 +366,9 @@ HudEngine.prototype.settings = function(settings) {
         this.updatePanelPrompts(null);
         if (this.shouldRun() && !this.validation) this.tick();
     }
+    var promptPositions = [this.clusterTurnOffsetX, this.clusterTurnOffsetY, this.clusterEtaOffsetX, this.clusterEtaOffsetY,
+        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY].join(',');
+    if (prevPromptPositions !== promptPositions && this.panelOutput) this.updatePanelPrompts(this.lastState);
 };
 
 HudEngine.prototype.suspend = function() {

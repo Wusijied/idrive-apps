@@ -119,6 +119,8 @@
     "Style 3": "Štýl 3",
     "Position target": "Position target",
     "Turn indicator": "Turn indicator",
-    "Arrival time": "Arrival time"
+    "Arrival time": "Arrival time",
+    "Cluster turn indicator": "Cluster turn indicator",
+    "Cluster arrival time": "Cluster arrival time"
   }
 }

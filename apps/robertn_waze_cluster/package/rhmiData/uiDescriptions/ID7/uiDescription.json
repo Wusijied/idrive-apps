@@ -460,6 +460,18 @@
                 "value": "Arrival time",
                 "type": "Text"
               }
+            },
+            {
+              "ItemText": {
+                "value": "Cluster turn indicator",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Cluster arrival time",
+                "type": "Text"
+              }
             }
           ]
         },

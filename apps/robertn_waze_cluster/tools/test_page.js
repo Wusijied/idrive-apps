@@ -640,7 +640,26 @@ async function main() {
         await until('the cluster, the HUD off', () => showOn.shown() === 'Show on: Cluster' && showOn.enabled === true &&
             byName.wocHud.text === 'HUD map: Off' && size.text === 'Size: Standard' && size.cells['0:Value'] === 5 &&
             byName.wocHudPos.text === 'Position: Centre');
-        assert(hudRows().every((e) => e === false) && byName.wocHudCentre.enabled === false, 'the size and position greyed while off');
+        const posTarget = byName.wocHudPosTarget;
+        assert(hudRows().filter((_, i) => i !== 3).every((e) => e === false) && byName.wocHudCentre.enabled === false,
+            'HUD map position is greyed while off, but cluster prompt targets remain available');
+        posTarget.pick(3);
+        await until('cluster turn prompt target enabled', () => posTarget.cells.SelectedItem === 3 &&
+            byName.wocHudPos.text === 'Position: Centre' && byName.wocHudLeft.enabled);
+        byName.wocHudRight.emit('action');
+        await until('cluster turn prompt moved', () => patch.map.cluster_turn_offset_x === 10 &&
+            byName.wocHudPos.text === 'Position: 10 px right');
+        await sleep(450);
+        posTarget.pick(4);
+        await until('cluster ETA prompt target enabled', () => posTarget.cells.SelectedItem === 4 &&
+            byName.wocHudPos.text === 'Position: Centre' && byName.wocHudUp.enabled);
+        byName.wocHudUp.emit('action');
+        await until('cluster ETA prompt moved independently', () => patch.map.cluster_eta_offset_y === -10 &&
+            byName.wocHudPos.text === 'Position: 10 px up');
+        await sleep(450);
+        posTarget.pick(0);
+        await until('HUD map target restored while off', () => posTarget.cells.SelectedItem === 0 &&
+            byName.wocHudPos.text === 'Position: Centre');
         render.received.length = 0;
         size.turn(1);
         await until('a greyed slider turned: back where it was', () => size.cells['0:Value'] === 5);
@@ -676,7 +695,6 @@ async function main() {
         byName.wocHudLeft.emit('action');
         await until('moved', () => byName.wocHudPos.text === 'Position: 10 px left' && byName.wocHudCentre.enabled === true);
         /* the HUD map over BMW's pop-ups: gives way by default; a press keeps it shown, the render's answer ticks it, patchd saves it */
-        const posTarget = byName.wocHudPosTarget;
         posTarget.pick(1);
         await until('turn prompt selected', () => posTarget.cells.SelectedItem === 1 &&
             byName.wocHudPos.text === 'Position: Centre' && byName.wocHudLeft.enabled);
@@ -724,7 +742,9 @@ async function main() {
         render.hudState = 'disabled';
         render.announce(render.state, render.reason);
         await until('disabled after errors', () => byName.wocHud.text === 'HUD map: Disabled after errors' &&
-            showOn.shown() === 'Show on: Cluster and HUD (experimental)' && hudRows().every((e) => e === false) && byName.wocHudCentre.enabled === false);
+            showOn.shown() === 'Show on: Cluster and HUD (experimental)' &&
+            hudRows().filter((_, i) => i !== 3).every((e) => e === false) &&
+            byName.wocHudPosTarget.enabled === true && byName.wocHudCentre.enabled === false);
         render.hudState = null;
         await sleep(450);
         render.received.length = 0;

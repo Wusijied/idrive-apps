@@ -292,7 +292,7 @@ class WazeClusterApp extends OnlineApp {
             this._render();
         }));
         this._components[HUD_POS_TARGET_NAME].on('action', (ev) => this._press(HUD_POS_TARGET_NAME, () => {
-            const targets = ['map', 'turn', 'eta'];
+            const targets = ['map', 'turn', 'eta', 'cluster-turn', 'cluster-eta'];
             this._hudMoveTarget = targets[ev && ev.row] || 'map';
             this._render();
         }));
@@ -657,11 +657,13 @@ class WazeClusterApp extends OnlineApp {
         this._write(HUD_STYLE_NAME, c.hudStyleText());
         this._setEnabled(HUD_STYLE_NAME, c.canChangeHudStyle());
         this._writeCell(HUD_POS_TARGET_NAME, 'HeaderText', t('Position target'), 'Text');
-        [t('HUD (experimental)'), t('Turn indicator'), t('Arrival time')].forEach((text, row) =>
+        [t('HUD (experimental)'), t('Turn indicator'), t('Arrival time'),
+            t('Cluster turn indicator'), t('Cluster arrival time')].forEach((text, row) =>
             this._writeCell(HUD_POS_TARGET_NAME, 'ItemText', text, 'Text', row));
-        const targetRow = { map: 0, turn: 1, eta: 2 }[this._hudMoveTarget] || 0;
+        const targetRow = { map: 0, turn: 1, eta: 2, 'cluster-turn': 3, 'cluster-eta': 4 }[this._hudMoveTarget] || 0;
         this._writeCell(HUD_POS_TARGET_NAME, 'SelectedItem', targetRow, 'UInt');
-        this._setEnabled(HUD_POS_TARGET_NAME, adjust);
+        const canMoveClusterPrompts = c.canMoveHudPrompt('cluster-turn') || c.canMoveHudPrompt('cluster-eta');
+        this._setEnabled(HUD_POS_TARGET_NAME, adjust || canMoveClusterPrompts);
         this._write(HUD_POS_NAME, c.hudPositionText(this._hudMoveTarget));
         const canMove = this._hudMoveTarget === 'map' ? adjust : c.canMoveHudPrompt(this._hudMoveTarget);
         Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, canMove));

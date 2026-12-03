@@ -7,8 +7,8 @@ var panelRenderer = require('./hud_panel_prompts.js');
 
 var TURN_RECT = { x: 760, y: 18, w: panelRenderer.turnWidth, h: panelRenderer.turnHeight };
 var ETA_RECT = { x: 700, y: 628, w: panelRenderer.etaWidth, h: panelRenderer.etaHeight };
-var HUD_TURN_RECT = { x: 200, y: 12, w: panelRenderer.turnWidth, h: panelRenderer.turnHeight };
-var HUD_ETA_RECT = { x: 140, y: 404, w: panelRenderer.etaWidth, h: panelRenderer.etaHeight };
+var HUD_TURN_RECT = { x: 240, y: 12, w: 320, h: 80 };
+var HUD_ETA_RECT = { x: 192, y: 416, w: 416, h: 52 };
 
 function PanelOutput(socket, log, client) {
     this.client = client || new ClusterRender('robertn_waze_cluster_guidance', socket);
@@ -19,6 +19,8 @@ function PanelOutput(socket, log, client) {
     this.hudEtaLayer = 0;
     this.panelEnabled = true;
     this.hudEnabled = false;
+    this.panelTurnOffset = [0, 0];
+    this.panelEtaOffset = [0, 0];
     this.hudTurnOffset = [0, 0];
     this.hudEtaOffset = [0, 0];
     this.state = null;
@@ -49,9 +51,9 @@ PanelOutput.prototype._ready = function() {
     }
     if (this.panelEnabled && targets.indexOf('panel:1920x720') >= 0 && !this.turnLayer) {
         this.turnLayer = this.client.image(Object.assign({ target: 'panel', klass: 'overlay', z: 15,
-            iw: TURN_RECT.w, ih: TURN_RECT.h, visible: false, exclusive: false }, TURN_RECT));
+            iw: TURN_RECT.w, ih: TURN_RECT.h, visible: false, exclusive: false }, this._panelRect(TURN_RECT, this.panelTurnOffset)));
         this.etaLayer = this.client.image(Object.assign({ target: 'panel', klass: 'overlay', z: 14,
-            iw: ETA_RECT.w, ih: ETA_RECT.h, visible: false, exclusive: false }, ETA_RECT));
+            iw: ETA_RECT.w, ih: ETA_RECT.h, visible: false, exclusive: false }, this._panelRect(ETA_RECT, this.panelEtaOffset)));
         if (!this.turnLayer || !this.etaLayer) {
             this.log.warn('navigation prompt panel layers could not be created');
             this.turnLayer = 0;
@@ -61,9 +63,11 @@ PanelOutput.prototype._ready = function() {
     }
     if (this.hudEnabled && targets.indexOf('hud:800x480') >= 0 && !this.hudTurnLayer) {
         this.hudTurnLayer = this.client.image(Object.assign({ target: 'hud', klass: 'overlay', z: 15,
-            iw: HUD_TURN_RECT.w, ih: HUD_TURN_RECT.h, visible: false, exclusive: false }, this._hudRect(HUD_TURN_RECT, this.hudTurnOffset)));
+            iw: panelRenderer.turnWidth, ih: panelRenderer.turnHeight, sampling: 'bilinear', visible: false, exclusive: false },
+        this._hudRect(HUD_TURN_RECT, this.hudTurnOffset)));
         this.hudEtaLayer = this.client.image(Object.assign({ target: 'hud', klass: 'overlay', z: 14,
-            iw: HUD_ETA_RECT.w, ih: HUD_ETA_RECT.h, visible: false, exclusive: false }, this._hudRect(HUD_ETA_RECT, this.hudEtaOffset)));
+            iw: panelRenderer.etaWidth, ih: panelRenderer.etaHeight, sampling: 'bilinear', visible: false, exclusive: false },
+        this._hudRect(HUD_ETA_RECT, this.hudEtaOffset)));
         if (!this.hudTurnLayer || !this.hudEtaLayer) {
             this.log.warn('navigation prompt HUD layers could not be created');
             this.hudTurnLayer = 0;
@@ -73,12 +77,32 @@ PanelOutput.prototype._ready = function() {
     }
     this.flush();
 };
+PanelOutput.prototype._panelRect = function(base, offset) {
+    return {
+        x: Math.max(0, Math.min(1920 - base.w, base.x + offset[0])),
+        y: Math.max(0, Math.min(720 - base.h, base.y + offset[1])),
+        w: base.w, h: base.h
+    };
+};
 PanelOutput.prototype._hudRect = function(base, offset) {
     return {
         x: Math.max(0, Math.min(800 - base.w, base.x + offset[0])),
         y: Math.max(0, Math.min(480 - base.h, base.y + offset[1])),
         w: base.w, h: base.h
     };
+};
+PanelOutput.prototype.setPromptPositions = function(panelTurnX, panelTurnY, panelEtaX, panelEtaY, hudTurnX, hudTurnY, hudEtaX, hudEtaY) {
+    var panelTurn = [panelTurnX, panelTurnY], panelEta = [panelEtaX, panelEtaY];
+    var hudTurn = [hudTurnX, hudTurnY], hudEta = [hudEtaX, hudEtaY];
+    if (this.panelTurnOffset[0] !== panelTurn[0] || this.panelTurnOffset[1] !== panelTurn[1]) {
+        this.panelTurnOffset = panelTurn;
+        if (this.client.ready && this.turnLayer) this.client.set(this.turnLayer, this._panelRect(TURN_RECT, panelTurn));
+    }
+    if (this.panelEtaOffset[0] !== panelEta[0] || this.panelEtaOffset[1] !== panelEta[1]) {
+        this.panelEtaOffset = panelEta;
+        if (this.client.ready && this.etaLayer) this.client.set(this.etaLayer, this._panelRect(ETA_RECT, panelEta));
+    }
+    this.setHudPositions(hudTurnX, hudTurnY, hudEtaX, hudEtaY);
 };
 PanelOutput.prototype.setPanelEnabled = function(enabled) {
     enabled = enabled === true;

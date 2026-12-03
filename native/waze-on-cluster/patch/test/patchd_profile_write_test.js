@@ -120,6 +120,7 @@ function state() {
 function profiles() { return JSON.parse(fs.readFileSync(PROFILES, 'utf8')); }
 function settings(cluster, hud, pct, x, y, keep) {
     return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0,
+        cluster_turn_offset_x: 0, cluster_turn_offset_y: 0, cluster_eta_offset_x: 0, cluster_eta_offset_y: 0,
         hud_turn_offset_x: 0, hud_turn_offset_y: 0, hud_eta_offset_x: 0, hud_eta_offset_y: 0,
         hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0,
         hud_simple_font_pct: 0, hud_simple_style: 1, hud_edge_fade_pct: 0 };
@@ -180,6 +181,7 @@ function threeSets(active) {
     var writes = [
         { cmd: 'hud', on: 0, profile: A, own: 1 }, { cmd: 'cluster', on: 1, profile: A, own: 1 },
         { cmd: 'hud-size', hud_width_pct: 85, profile: A, own: 1 }, { cmd: 'hud-pos', hud_x: -50, hud_y: 5, profile: A, own: 1 },
+        { cmd: 'hud-prompt-pos', prompt: 'cluster-turn', hud_x: 20, hud_y: 30, profile: A, own: 1 },
         { cmd: 'hud-keep-shown', on: 1, profile: A, own: 1 }, { cmd: 'hud', on: 0, profile: A, own: 0 },
         { cmd: 'hud', on: 0, profile: null, own: 0 },
         { cmd: 'hud-simple', on: 1, profile: A, own: 1 },
@@ -206,6 +208,12 @@ function threeSets(active) {
     ok('a write for B\'s own settings while B is in effect: saved into B\'s and map.state.conf only', r.ok && await when(function () {
         pf = profiles();
         return pf.own[B].hud_width_pct === 50 && same(pf.own[A], OWN_A) && same(pf.shared, SHARED) && state().hud_width_pct === 50;
+    }), JSON.stringify(profiles()));
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'cluster-turn', hud_x: 20, hud_y: 30, profile: B, own: 1 });
+    ok('a cluster prompt position is saved to the active driver profile', r.ok && await when(function () {
+        pf = profiles();
+        return pf.own[B].cluster_turn_offset_x === 20 && pf.own[B].cluster_turn_offset_y === 30 &&
+            state().cluster_turn_offset_x === 20 && state().cluster_turn_offset_y === 30;
     }), JSON.stringify(profiles()));
     r = await ask({ cmd: 'hud-size', hud_width_pct: 70, profile: B, own: 0 });
     ok('a write for B\'s shared settings while B has its own: refused', r.ok === false && /has its own/.test(r.reason) &&
