@@ -419,6 +419,50 @@
             }
           ]
         },
+        "97": {
+          "type": "dropDownMenu",
+          "name": "wocHudPosTarget",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "cells": {
+            "HeaderText": {
+              "value": "Position target",
+              "type": "Text"
+            },
+            "SelectedItem": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "ItemText": {
+                "value": "HUD (experimental)",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Turn indicator",
+                "type": "Text"
+              }
+            },
+            {
+              "ItemText": {
+                "value": "Arrival time",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "55": {
           "type": "label",
           "name": "wocHudPos",

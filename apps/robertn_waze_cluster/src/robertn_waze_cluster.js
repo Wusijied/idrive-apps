@@ -114,6 +114,7 @@ const HUD_FADE_NAME = 'wocHudFade';
 const HUD_FONT_NAME = 'wocHudFont';
 const HUD_STYLE_NAME = 'wocHudStyle';
 const HUD_POS_NAME = 'wocHudPos';
+const HUD_POS_TARGET_NAME = 'wocHudPosTarget';
 const HUD_MOVE_NAMES = { left: 'wocHudLeft', right: 'wocHudRight', up: 'wocHudUp', down: 'wocHudDown' };
 const HUD_CENTRE_NAME = 'wocHudCentre';
 const CAPTURE_NAME = 'wocCapture';
@@ -153,6 +154,7 @@ class WazeClusterApp extends OnlineApp {
         this._components = {};
         this._actionById = {};
         this._lastPress = {};
+        this._hudMoveTarget = 'map';
         this._written = {};
         this._visible = false;
         this._pages = { main: false, logs: false };
@@ -241,7 +243,7 @@ class WazeClusterApp extends OnlineApp {
             AA_ENABLE_NAME, AA_DISABLE_NAME, AA_ZOOM_NAME, AA_ZOOM_OUT_NAME, AA_ZOOM_IN_NAME, AA_CARD_NAME, RESTART_NAME, GUIDE_NAME,
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_VALIDATION_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_FADE_NAME, HUD_FONT_NAME, HUD_STYLE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
-                LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
+                HUD_POS_TARGET_NAME, LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -289,6 +291,11 @@ class WazeClusterApp extends OnlineApp {
             this._control.showOn(SHOWN_ON[ev && ev.row]);
             this._render();
         }));
+        this._components[HUD_POS_TARGET_NAME].on('action', (ev) => this._press(HUD_POS_TARGET_NAME, () => {
+            const targets = ['map', 'turn', 'eta'];
+            this._hudMoveTarget = targets[ev && ev.row] || 'map';
+            this._render();
+        }));
         /* the SDK writes the slider's new step after telling it: the step it
          * shows is written again after that */
         this._components[HUD_SIZE_NAME].on('changed', (step) => {
@@ -299,11 +306,11 @@ class WazeClusterApp extends OnlineApp {
                 setImmediate(() => this._render());
             }
         });
-        Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._bind(HUD_MOVE_NAMES[dir], () => this._control.moveHud(dir)));
+        Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._bind(HUD_MOVE_NAMES[dir], () => this._control.moveHud(dir, this._hudMoveTarget)));
         this._bind(HUD_FADE_NAME, () => this._control.cycleHudFade());
         this._bind(HUD_FONT_NAME, () => this._control.cycleHudFont());
         this._bind(HUD_STYLE_NAME, () => this._control.cycleHudStyle());
-        this._bind(HUD_CENTRE_NAME, () => this._control.centreHud());
+        this._bind(HUD_CENTRE_NAME, () => this._control.centreHud(this._hudMoveTarget));
         this._bind(CAPTURE_NAME, () => this._control.capture());
         this._bind(LOGS_NAME, () => Promise.resolve(rhmi.openState(LOGS_STATE))
             .catch((err) => logger.warn(`openState ${LOGS_STATE} failed: ${err && err.message}`)));
@@ -649,9 +656,16 @@ class WazeClusterApp extends OnlineApp {
         this._setEnabled(HUD_FONT_NAME, c.canChangeHudFont());
         this._write(HUD_STYLE_NAME, c.hudStyleText());
         this._setEnabled(HUD_STYLE_NAME, c.canChangeHudStyle());
-        this._write(HUD_POS_NAME, c.hudPositionText());
-        Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, adjust));
-        this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud());
+        this._writeCell(HUD_POS_TARGET_NAME, 'HeaderText', t('Position target'), 'Text');
+        [t('HUD (experimental)'), t('Turn indicator'), t('Arrival time')].forEach((text, row) =>
+            this._writeCell(HUD_POS_TARGET_NAME, 'ItemText', text, 'Text', row));
+        const targetRow = { map: 0, turn: 1, eta: 2 }[this._hudMoveTarget] || 0;
+        this._writeCell(HUD_POS_TARGET_NAME, 'SelectedItem', targetRow, 'UInt');
+        this._setEnabled(HUD_POS_TARGET_NAME, adjust);
+        this._write(HUD_POS_NAME, c.hudPositionText(this._hudMoveTarget));
+        const canMove = this._hudMoveTarget === 'map' ? adjust : c.canMoveHudPrompt(this._hudMoveTarget);
+        Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, canMove));
+        this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud(this._hudMoveTarget));
     }
 
     _renderLogs() {

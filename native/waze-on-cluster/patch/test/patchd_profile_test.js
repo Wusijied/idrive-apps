@@ -108,7 +108,9 @@ function state() {
 }
 function profiles() { var t = fs.readFileSync(PROFILES, 'utf8'); try { return JSON.parse(t); } catch (e) { throw new Error(e.message + ': ' + t); } }
 function settings(cluster, hud, pct, x, y, keep) {
-    return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0, hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0, hud_simple_font_pct: 0, hud_simple_style: 1, hud_edge_fade_pct: 0 };
+    return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0,
+        hud_turn_offset_x: 0, hud_turn_offset_y: 0, hud_eta_offset_x: 0, hud_eta_offset_y: 0,
+        hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0, hud_simple_font_pct: 0, hud_simple_style: 1, hud_edge_fade_pct: 0 };
 }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 /* For a check that nothing is written: past the save's delay. */
@@ -224,9 +226,9 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
 
     /* The format a patchd and render without profiles read. */
     var lines = fs.readFileSync(STATE, 'utf8').split('\n').filter(Boolean);
-    ok('map.state.conf: 仅保存十三个地图配置键，包含简洁模式独立尺寸/位移/字号/风格与羽化',
-        lines.length === 13 && lines.every(function (l) {
-            return /^(cluster|hud|hud_width_pct|hud_offset_x|hud_offset_y|hud_keep_shown|hud_simple|hud_simple_width_pct|hud_simple_offset_x|hud_simple_offset_y|hud_simple_font_pct|hud_simple_style|hud_edge_fade_pct) = -?\d+$/.test(l);
+    ok('map.state.conf: 保存地图和两项 HUD 提示位置',
+        lines.length === 17 && lines.every(function (l) {
+            return /^(cluster|hud|hud_width_pct|hud_offset_x|hud_offset_y|hud_keep_shown|hud_turn_offset_x|hud_turn_offset_y|hud_eta_offset_x|hud_eta_offset_y|hud_simple|hud_simple_width_pct|hud_simple_offset_x|hud_simple_offset_y|hud_simple_font_pct|hud_simple_style|hud_edge_fade_pct) = -?\d+$/.test(l);
         }), lines.join('|'));
 
     /* Untick: the shared settings back, the copy gone. */
@@ -420,7 +422,7 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
     var OFF = settings(0, 0, 0, 0, 0), ON = settings(1, 0, 0, 0, 0);
     /* map.state.conf's settings, in whatever order its lines are */
     var sameKeys = function (a, b) { return Object.keys(b).length === Object.keys(a).length && Object.keys(b).every(function (k) { return a[k] === b[k]; }); };
-    fs.writeFileSync(STATE, 'cluster = 1\nhud = 0\nhud_width_pct = 0\nhud_offset_x = 0\nhud_offset_y = 0\nhud_keep_shown = 0\nhud_simple = 0\nhud_simple_width_pct = 0\nhud_simple_offset_x = 0\nhud_simple_offset_y = 0\nhud_simple_font_pct = 0\nhud_simple_style = 1\nhud_edge_fade_pct = 0\n');
+    fs.writeFileSync(STATE, 'cluster = 1\nhud = 0\nhud_width_pct = 0\nhud_offset_x = 0\nhud_offset_y = 0\nhud_keep_shown = 0\nhud_turn_offset_x = 0\nhud_turn_offset_y = 0\nhud_eta_offset_x = 0\nhud_eta_offset_y = 0\nhud_simple = 0\nhud_simple_width_pct = 0\nhud_simple_offset_x = 0\nhud_simple_offset_y = 0\nhud_simple_font_pct = 0\nhud_simple_style = 1\nhud_edge_fade_pct = 0\n');
     await start();
     await ask({ cmd: 'profile', id: A });
     await ask({ cmd: 'profile-own', id: A, on: 1 });
@@ -457,7 +459,7 @@ var A = 'a1b2c3d4-0000-4000-8000-000000000001', B = 'a1b2c3d4-0000-4000-8000-000
     lines = fs.readFileSync(STATE, 'utf8').split('\n').filter(Boolean);
     ok('started again: the shared Off kept, map.state.conf in the lines an earlier version reads', r.ok && !r.changed && same(r.settings, OFF) &&
         lines.indexOf('cluster = 0') >= 0 && lines.indexOf('hud = 0') >= 0 &&
-        lines.every(function (l) { return /^(cluster|hud|hud_width_pct|hud_offset_x|hud_offset_y|hud_keep_shown|hud_simple|hud_simple_width_pct|hud_simple_offset_x|hud_simple_offset_y|hud_simple_font_pct|hud_simple_style|hud_edge_fade_pct) = -?\d+$/.test(l); }),
+        lines.every(function (l) { return /^(cluster|hud|hud_width_pct|hud_offset_x|hud_offset_y|hud_keep_shown|hud_turn_offset_x|hud_turn_offset_y|hud_eta_offset_x|hud_eta_offset_y|hud_simple|hud_simple_width_pct|hud_simple_offset_x|hud_simple_offset_y|hud_simple_font_pct|hud_simple_style|hud_edge_fade_pct) = -?\d+$/.test(l); }),
         lines.join('|'));
     r = await ask({ cmd: 'cluster', on: 1 });
     ok('the cluster again from Off: saved', r.ok && await when(function () { return sameKeys(state(), ON); }), JSON.stringify(state()));

@@ -129,7 +129,11 @@ The app is in the head unit's display language.
   stays.
 - **Size:** how wide the map is on the HUD.
 - **Move left / Move right / Move up / Move down** and **Centre:** where the
-  map sits on the HUD.
+  map sits on the HUD. **Position target** selects the HUD map, the turn
+  indicator or the arrival-time card, so each prompt can be positioned
+  independently. Turn and arrival-time prompts are overlaid on the HUD video
+  map while it is enabled; they follow navigation and disappear when the route
+  ends.
 
 **CarPlay** and **Android Auto**
 

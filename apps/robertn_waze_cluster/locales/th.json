@@ -116,6 +116,9 @@
     "HUD style: {0}": "รูปแบบ HUD: {0}",
     "Style 1": "แบบที่ 1",
     "Style 2": "แบบที่ 2",
-    "Style 3": "แบบที่ 3"
+    "Style 3": "แบบที่ 3",
+    "Position target": "Position target",
+    "Turn indicator": "Turn indicator",
+    "Arrival time": "Arrival time"
   }
 }

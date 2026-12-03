@@ -120,6 +120,7 @@ function state() {
 function profiles() { return JSON.parse(fs.readFileSync(PROFILES, 'utf8')); }
 function settings(cluster, hud, pct, x, y, keep) {
     return { cluster: cluster, hud: hud, hud_width_pct: pct, hud_offset_x: x, hud_offset_y: y, hud_keep_shown: keep || 0,
+        hud_turn_offset_x: 0, hud_turn_offset_y: 0, hud_eta_offset_x: 0, hud_eta_offset_y: 0,
         hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0,
         hud_simple_font_pct: 0, hud_simple_style: 1, hud_edge_fade_pct: 0 };
 }

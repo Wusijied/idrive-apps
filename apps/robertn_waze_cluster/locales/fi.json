@@ -116,6 +116,9 @@
     "HUD style: {0}": "HUD-tyyli: {0}",
     "Style 1": "Tyyli 1",
     "Style 2": "Tyyli 2",
-    "Style 3": "Tyyli 3"
+    "Style 3": "Tyyli 3",
+    "Position target": "Position target",
+    "Turn indicator": "Turn indicator",
+    "Arrival time": "Arrival time"
   }
 }

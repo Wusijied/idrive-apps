@@ -88,7 +88,7 @@ function ask(obj) {
             buf.split('\n').forEach(function (l) {
                 var m = null;
                 try { m = JSON.parse(l); } catch (e) {}
-                if (m && /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-simple|hud-fade)-reply$/.test(m.ev)) { s.end(); resolve(m); }
+                if (m && /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-simple|hud-fade)-reply$/.test(m.ev)) { s.end(); resolve(m); }
             });
         });
         s.on('error', reject);
@@ -143,9 +143,20 @@ function ok(name, cond) {
     ok('an out-of-range position is refused, nothing written', !r.ok && /hud_offset_x = 0\n/.test(fs.readFileSync(STATE, 'utf8')));
     r = await ask({ cmd: 'hud-pos', hud_x: 1.5, hud_y: 0 });
     ok('a position that is not whole pixels is refused', !r.ok);
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'turn', hud_x: 20, hud_y: -10 });
+    ok('the turn prompt position is saved independently', r.ok && r.hud_turn_offset_x === 20 && r.hud_turn_offset_y === -10 &&
+        /hud_turn_offset_x = 20\nhud_turn_offset_y = -10\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'eta', hud_x: -30, hud_y: 10 });
+    ok('the ETA position does not replace the turn prompt position', r.ok && r.hud_eta_offset_x === -30 && r.hud_eta_offset_y === 10 &&
+        /hud_turn_offset_x = 20\nhud_turn_offset_y = -10\nhud_eta_offset_x = -30\nhud_eta_offset_y = 10\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    state = fs.readFileSync(STATE, 'utf8');
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'turn', hud_x: 201, hud_y: -10 });
+    ok('a prompt position outside its visible area is refused', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
+    r = await ask({ cmd: 'hud-prompt-pos', prompt: 'unknown', hud_x: 0, hud_y: 0 });
+    ok('an unknown prompt is refused without changing settings', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
     r = await ask({ cmd: 'hud-keep-shown', on: 1 });
     ok('the HUD map kept shown over pop-ups is saved next to them', r.ok && r.hud_keep_shown === 1 &&
-        /hud_offset_y = 0\nhud_keep_shown = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
+        /hud_offset_y = 0\nhud_turn_offset_x = 20\nhud_turn_offset_y = -10\nhud_eta_offset_x = -30\nhud_eta_offset_y = 10\nhud_keep_shown = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
     r = await ask({ cmd: 'hud-keep-shown', on: 0 });
     ok('giving way again replaces it', r.ok && r.hud_keep_shown === 0 && /hud_keep_shown = 0\n$/.test(fs.readFileSync(STATE, 'utf8')));
     state = fs.readFileSync(STATE, 'utf8');

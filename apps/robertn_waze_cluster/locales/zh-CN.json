@@ -118,6 +118,9 @@
     "HUD style: {0}": "HUD 风格：{0}",
     "Style 1": "风格 1",
     "Style 2": "风格 2",
-    "Style 3": "风格 3"
+    "Style 3": "风格 3",
+    "Position target": "Position target",
+    "Turn indicator": "Turn indicator",
+    "Arrival time": "Arrival time"
   }
 }

@@ -529,6 +529,28 @@ test('the HUD map position: 10 px a press each way, Centre back; the render move
     c.close();
 });
 
+test('HUD turn and ETA prompts have independent saved positions', async (render, patch) => {
+    render.hud = 1; patch.map.hud = 1;
+    const c = control();
+    c.open();
+    await until('connected', () => c.connectedRender() && c.connectedPatch());
+    c.showStored(patch.map, false);
+    render.stream(true);
+    await until('HUD ready', () => c.canMoveHudPrompt('turn') && c.canMoveHudPrompt('eta'));
+    c.moveHud('right', 'turn');
+    c.moveHud('down', 'turn');
+    await until('turn prompt position saved', () => patch.map.hud_turn_offset_x === 10 && patch.map.hud_turn_offset_y === 10);
+    c.moveHud('left', 'eta');
+    c.moveHud('up', 'eta');
+    await until('ETA position saved', () => patch.map.hud_eta_offset_x === -10 && patch.map.hud_eta_offset_y === -10);
+    assert.deepStrictEqual(c.hudPromptOffset('turn'), [10, 10]);
+    assert.deepStrictEqual(c.hudPromptOffset('eta'), [-10, -10]);
+    c.centreHud('turn');
+    await until('turn prompt centred', () => patch.map.hud_turn_offset_x === 0 && patch.map.hud_turn_offset_y === 0);
+    assert.deepStrictEqual(c.hudPromptOffset('eta'), [-10, -10], 'centring turn does not move ETA');
+    c.close();
+});
+
 test('a page opened while the map is up reads it, again after closing', async (render, patch) => {
     patch.res = SIZE;
     patch.safe = SAFE;

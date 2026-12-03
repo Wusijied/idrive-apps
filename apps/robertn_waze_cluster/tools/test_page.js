@@ -309,7 +309,7 @@ async function main() {
     assert.deepStrictEqual(main.map(([id, type, name, text]) => (type === 'title' ? name : `${name} ${text}`)), [
         'wocTitle',
         'wocHeadGeneral General', 'wocShowOn Show on: Cluster', 'wocProfile Own settings for this driver', 'wocProfileStatus ', 'wocMap Cluster map: Off', "wocGuide Hide BMW's turn box", 'wocLogs Logs',
-        'wocHeadHud HUD', 'wocHud HUD map: \u2014', 'wocHudValidation Run HUD validation (parked)', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudFade HUD edge fade', 'wocHudFont HUD text size', 'wocHudStyle HUD style', 'wocHudPos Position: \u2014', 'wocHudLeft Move left',
+        'wocHeadHud HUD', 'wocHud HUD map: \u2014', 'wocHudValidation Run HUD validation (parked)', "wocHudKeep Keep HUD map over BMW's pop-ups", 'wocHudSize Size: \u2014', 'wocHudFade HUD edge fade', 'wocHudFont HUD text size', 'wocHudStyle HUD style', 'wocHudPos Position: \u2014', 'wocHudPosTarget Position target: HUD (experimental)', 'wocHudLeft Move left',
         'wocHudRight Move right', 'wocHudUp Move up', 'wocHudDown Move down', 'wocHudCentre Centre',
         'wocHeadCarPlay CarPlay', 'wocStatus Status: Connecting…', 'wocEnable Patch', 'wocDisable Remove patch', 'wocWifi ', 'wocWifiHint ',
         'wocHeadAa Android Auto', 'wocAaStatus Status: Connecting…', 'wocAaEnable Patch', 'wocAaDisable Remove patch',
@@ -588,7 +588,7 @@ async function main() {
         patch.received.length = 0;
         const size = byName.wocHudSize;
         const fade = byName.wocHudFade;
-        const hudRows = () => ['wocHudKeep', 'wocHudSize', 'wocHudFade', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown'].map((n) => byName[n].enabled);
+        const hudRows = () => ['wocHudKeep', 'wocHudSize', 'wocHudFade', 'wocHudPosTarget', 'wocHudLeft', 'wocHudRight', 'wocHudUp', 'wocHudDown'].map((n) => byName[n].enabled);
         const own = byName.wocProfile;
         const sync = OnlineApp.instance._profiles;
         const mapWrites = () => patch.received.filter((m) => ['cluster', 'hud', 'hud-size', 'hud-pos', 'hud-keep-shown'].includes(m.cmd));
@@ -676,6 +676,24 @@ async function main() {
         byName.wocHudLeft.emit('action');
         await until('moved', () => byName.wocHudPos.text === 'Position: 10 px left' && byName.wocHudCentre.enabled === true);
         /* the HUD map over BMW's pop-ups: gives way by default; a press keeps it shown, the render's answer ticks it, patchd saves it */
+        const posTarget = byName.wocHudPosTarget;
+        posTarget.pick(1);
+        await until('turn prompt selected', () => posTarget.cells.SelectedItem === 1 &&
+            byName.wocHudPos.text === 'Position: Centre' && byName.wocHudLeft.enabled);
+        byName.wocHudRight.emit('action');
+        await until('turn prompt moved independently', () => patch.map.hud_turn_offset_x === 10 &&
+            byName.wocHudPos.text === 'Position: 10 px right');
+        await sleep(450);
+        posTarget.pick(2);
+        await until('arrival time selected', () => posTarget.cells.SelectedItem === 2 &&
+            byName.wocHudPos.text === 'Position: Centre');
+        byName.wocHudDown.emit('action');
+        await until('arrival time moved independently', () => patch.map.hud_eta_offset_y === 10 &&
+            byName.wocHudPos.text === 'Position: 10 px down');
+        await sleep(450);
+        posTarget.pick(0);
+        await until('HUD map target restored', () => posTarget.cells.SelectedItem === 0 &&
+            byName.wocHudPos.text === 'Position: 10 px left');
         const keep = byName.wocHudKeep;
         await until('the move at the render', () => render.hudX === -10);
         assert(keep.enabled === true && keep.selected === false && keep.text === "Keep HUD map over BMW's pop-ups", 'gives way by default');

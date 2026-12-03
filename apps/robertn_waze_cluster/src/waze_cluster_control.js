@@ -114,6 +114,10 @@ const SHOWN_ON = ['cluster', 'hud', 'both', 'simple', 'off'];
  * HUD and reports the offset as far as it went. An asked size or place shows until the render's status has it,
  * HUD_ASKED_MS has passed, the render reconnects or patchd fails to save the size; then the render's own. */
 const HUD_MOVE_PX = 10, HUD_MOVE_MAX = 400, HUD_ASKED_MS = 300;
+const HUD_PROMPT_LIMITS = {
+    turn: { x: [-200, 200], y: [-12, 368] },
+    eta: { x: [-140, 140], y: [-404, 12] }
+};
 const HUD_FADES = [0, 8, 15, 25];
 const HUD_FONT_PCTS = [100, 110, 120, 130, 140, 150, 90];
 /* how long a load waits for the render to show the stored settings */
@@ -401,6 +405,8 @@ class WazeClusterControl extends EventEmitter {
         this._writeChain = Promise.resolve();
         this._stored = null;        /* map settings to show once the render has said what it shows */
         this._storedWaits = [];     /* showStored's, until the render shows them */
+        this._promptSettings = null;
+        this._askedPromptPos = {};
         this._isOpen = false;
         this.writes = 0;            /* map settings written to patchd */
 
@@ -491,6 +497,7 @@ class WazeClusterControl extends EventEmitter {
         this._clearAskedStyle();
         clearTimeout(this._askedPosTimer);
         this._askedPos = null;
+        this._askedPromptPos = {};
     }
 
     /* The render to the map settings stored for the driver profile in
@@ -501,6 +508,7 @@ class WazeClusterControl extends EventEmitter {
      * them, a change asked meanwhile keeps it, the page closes, or STORED_MS
      * has passed. */
     showStored(settings, moved) {
+        this._notePromptSettings(settings);
         this._stored = { settings, moved: !!moved || !!(this._stored && this._stored.moved) };
         const shown = new Promise((resolve) => {
             const w = { settings, resolve, timer: setTimeout(() => this._storedShown(w), STORED_MS) };
@@ -568,6 +576,8 @@ class WazeClusterControl extends EventEmitter {
         this._clearAskedFade();
         this._clearAskedFont();
         this._clearAskedStyle();
+        this._askedPromptPos = {};
+        this._promptSettings = null;
         this.render.close();
         this.patch.close();
         this.renderStatus = null;
@@ -904,7 +914,12 @@ class WazeClusterControl extends EventEmitter {
         return s && typeof s.hud_x === 'number' ? [s.hud_x, s.hud_y] : null;
     }
     /* Moves it a step (left / right / up / down): the render moves it at once, patchd saves it. */
-    moveHud(dir) {
+    moveHud(dir, target) {
+        target = target || 'map';
+        if (target !== 'map') {
+            this._moveHudPrompt(dir, target);
+            return;
+        }
         const d = MOVES[dir];
         const at = this.hudOffset();
         if (!d || !at || !this.canChangeHudSize()) {
@@ -913,14 +928,58 @@ class WazeClusterControl extends EventEmitter {
         const clamp = (v) => Math.max(-HUD_MOVE_MAX, Math.min(HUD_MOVE_MAX, v));
         this._setHudPos(clamp(at[0] + d[0] * HUD_MOVE_PX), clamp(at[1] + d[1] * HUD_MOVE_PX));
     }
-    canCentreHud() {
+    canCentreHud(target) {
+        if (target && target !== 'map') {
+            const at = this.hudPromptOffset(target);
+            return this.canMoveHudPrompt(target) && !!at && (at[0] !== 0 || at[1] !== 0);
+        }
         const at = this.hudOffset();
         return this.canChangeHudSize() && !!at && (at[0] !== 0 || at[1] !== 0);
     }
-    centreHud() {
-        if (this.canCentreHud()) {
+    centreHud(target) {
+        if (target && target !== 'map') {
+            if (this.canCentreHud(target)) this._setHudPromptPos(target, 0, 0);
+        } else if (this.canCentreHud()) {
             this._setHudPos(0, 0);
         }
+    }
+    canMoveHudPrompt(target) {
+        return (target === 'turn' || target === 'eta') && this.shownOn() !== 'simple' &&
+            this.canChangeHudSize() && !!this._promptSettings && this.hudPromptOffset(target) !== null;
+    }
+    hudPromptOffset(target) {
+        if (target !== 'turn' && target !== 'eta') return null;
+        const asked = this._askedPromptPos[target];
+        if (asked) return asked;
+        const s = this._promptSettings;
+        const x = s && s[`hud_${target}_offset_x`], y = s && s[`hud_${target}_offset_y`];
+        return Number.isInteger(x) && Number.isInteger(y) ? [x, y] : null;
+    }
+    _moveHudPrompt(dir, target) {
+        const d = MOVES[dir], at = this.hudPromptOffset(target);
+        if (!d || !at || !this.canMoveHudPrompt(target)) return;
+        const limits = HUD_PROMPT_LIMITS[target];
+        const clamp = (v, axis) => Math.max(limits[axis][0], Math.min(limits[axis][1], v));
+        this._setHudPromptPos(target, clamp(at[0] + d[0] * HUD_MOVE_PX, 'x'), clamp(at[1] + d[1] * HUD_MOVE_PX, 'y'));
+    }
+    _setHudPromptPos(target, x, y) {
+        if (!this.canMoveHudPrompt(target)) return;
+        const limits = HUD_PROMPT_LIMITS[target];
+        if (!Number.isInteger(x) || !Number.isInteger(y) ||
+            x < limits.x[0] || x > limits.x[1] || y < limits.y[0] || y > limits.y[1]) return;
+        this._askedPromptPos[target] = [x, y];
+        this._write([[null, { cmd: 'hud-prompt-pos', prompt: target, hud_x: x, hud_y: y }]]);
+        this.emit('change');
+    }
+    _notePromptSettings(settings) {
+        if (!settings || typeof settings !== 'object') return;
+        this._promptSettings = settings;
+        ['turn', 'eta'].forEach((target) => {
+            const asked = this._askedPromptPos[target];
+            if (asked && settings[`hud_${target}_offset_x`] === asked[0] && settings[`hud_${target}_offset_y`] === asked[1]) {
+                delete this._askedPromptPos[target];
+            }
+        });
     }
     _setHudPos(x, y) {
         this._askedPos = [x, y];
@@ -963,8 +1022,8 @@ class WazeClusterControl extends EventEmitter {
         }
     }
 
-    hudPositionText() {
-        const at = this.hudOffset();
+    hudPositionText(target) {
+        const at = target && target !== 'map' ? this.hudPromptOffset(target) : this.hudOffset();
         if (!at) {
             return t('Position: {0}', '—');
         }
@@ -1484,6 +1543,7 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _onPatch(msg) {
+        if (msg.settings) this._notePromptSettings(msg.settings);
         if (msg.ev === 'map-settings' && this._pendingHudMode && msg.settings) {
             const mode = this._pendingHudMode;
             const saved = msg.settings;
@@ -1512,7 +1572,7 @@ class WazeClusterControl extends EventEmitter {
             this._noteCardAsked(msg);
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
                 if (msg.ev === 'hud-simple-reply') {

@@ -116,6 +116,9 @@
     "HUD style: {0}": "Gaya HUD: {0}",
     "Style 1": "Gaya 1",
     "Style 2": "Gaya 2",
-    "Style 3": "Gaya 3"
+    "Style 3": "Gaya 3",
+    "Position target": "Position target",
+    "Turn indicator": "Turn indicator",
+    "Arrival time": "Arrival time"
   }
 }

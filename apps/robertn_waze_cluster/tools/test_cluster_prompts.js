@@ -59,6 +59,17 @@ assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visi
 output.update(null, font);
 assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.visible === false));
 assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visible === false));
+output.setHudPositions(30, -10, -20, 15);
+output.setHudEnabled(true);
+assert.deepStrictEqual(fakeRender.layers.slice(2).map(layer => [layer.target, layer.x, layer.y, layer.w, layer.h]), [
+    ['hud', 230, 2, prompts.turnWidth, prompts.turnHeight],
+    ['hud', 120, 416, prompts.etaWidth, prompts.etaHeight]
+], 'HUD prompts use separate in-bounds positions');
+fakeRender.frames.length = 0;
+output.update(route, font);
+assert.strictEqual(fakeRender.frames.length, 4, 'each panel and HUD overlay receives navigation pixels');
+assert(fakeRender.changes.some(change => change.ref === 3 && change.changes.visible));
+assert(fakeRender.changes.some(change => change.ref === 4 && change.changes.visible));
 output.close();
 assert.strictEqual(fakeRender.closed, true);
 
@@ -68,7 +79,10 @@ const engine = new HudEngine({
     traffic: { reset() {}, read: () => Promise.resolve(null) },
     fontLoader: () => font,
     panelOutputFactory: () => (panelOutput = {
-        updates: [], closed: false,
+        updates: [], closed: false, panelEnabled: false, hudEnabled: false,
+        setPanelEnabled(value) { this.panelEnabled = value; },
+        setHudEnabled(value) { this.hudEnabled = value; },
+        setHudPositions(x, y, etaX, etaY) { this.hudTurnOffsetX = x; this.hudTurnOffsetY = y; this.hudEtaOffsetX = etaX; this.hudEtaOffsetY = etaY; },
         update(state) { this.updates.push(state); },
         close() { this.closed = true; }
     })
@@ -80,8 +94,15 @@ assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1].direction
 engine.handleNav(nav.snapshot({ state: 'inactive' }));
 assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1], null, 'navigation end clears prompts');
 engine.settings({ cluster: 0, hud: 0, hud_simple: 0 });
-assert.strictEqual(panelOutput.closed, true, 'turning off the cluster map releases prompt layers');
+assert.strictEqual(panelOutput.closed, true, 'turning off both displays releases prompt layers');
 assert.strictEqual(engine.shouldRun(), false);
+engine.settings({ cluster: 0, hud: 1, hud_simple: 0, hud_turn_offset_x: 20, hud_eta_offset_y: -10 });
+engine.handleNav(route);
+assert.strictEqual(panelOutput.panelEnabled, false);
+assert.strictEqual(panelOutput.hudEnabled, true, 'the regular HUD map enables HUD navigation overlays');
+assert.deepStrictEqual([panelOutput.hudTurnOffsetX, panelOutput.hudEtaOffsetY], [20, -10]);
+engine.settings({ cluster: 0, hud: 0, hud_simple: 1 });
+assert.strictEqual(engine.hudPromptsEnabled, false, 'structured HUD mode does not create duplicate overlays');
 engine.stop();
 
 console.log('通过：顶部转向卡、底部到达时间、无导航清屏及仪表地图启停');
