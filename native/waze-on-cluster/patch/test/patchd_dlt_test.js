@@ -43,9 +43,9 @@ function setMode(m) { fs.writeFileSync(MODE, m); }
 
 /* The fake dlt-receive. What a start does comes from the mode file:
  *   refuse  its logger's connect error on stdout, 3 KB of stderr, exit 1
- *   stream  a "~DLT~" client line, then 110 DLT lines (a carplay marker, an
- *           AVB stream line, an unrelated one, a busy app mentioning Baidu now and
- *           then, a CarLife DLT app); SIGTERMs itself on a mode change
+ *   stream  a "~DLT~" client line, then 106 DLT lines (a carplay marker, an
+ *           AVB stream line, an unrelated one, then 100 CarLife Cinemo video spam
+ *           lines, a turn, a camera and a session line); SIGTERMs itself on a mode change
  *   hold    nothing (connecting, or connected and silent); exit 3 on a change
  * Any start exits once the mode is quit or the file is gone. */
 var FAKE = path.join(dir, 'dlt-receive');
@@ -64,10 +64,10 @@ fs.writeFileSync(FAKE, '#!' + process.execPath + '\n' + [
     "        process.stdout.write('2026/10/25 12:00:00.000000   1 000 ECU1 CPAA CPAA log info V 1 [Adding display: 2]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000001   2 000 ECU1 AVBH AVBH log info V 1 [stream 0x301a9ee108e TalkerActive]\\n');",
     "        process.stdout.write('2026/10/25 12:00:00.000002   3 000 ECU1 SYS0 SYS0 log info V 1 [unrelated]\\n');",
-    "        for (var i = 0; i < 100; i++) process.stdout.write('2026/10/25 12:00:00.000003   4 000 ECU1 NAVI ROUT log info V 1 [route ' + i + ']\\n');",
-    "        for (i = 0; i < 3; i++) process.stdout.write('2026/10/25 12:00:00.000004   5 000 ECU1 NAVI ROUT log info V 1 [provider Baidu ' + i + ']\\n');",
-    "        for (i = 0; i < 3; i++) process.stdout.write('2026/10/25 12:00:00.000005   6 000 ECU1 CLM1 MAIN log info V 1 [CarLife session ' + i + ']\\n');",
-    "        process.stdout.write('2026/10/25 12:00:00.000006   7 000 ECU1 CLM1 VIDE log info V 1 [video channel 2 opened]\\n');",
+    "        for (var i = 0; i < 100; i++) process.stdout.write('2026/10/25 12:00:00.000003   4 000 ECU1 BCL- DFLT log info V 1 [io-nme MSDK DecodeFrameAsync video spam ' + i + ']\\n');",
+    "        process.stdout.write('2026/10/25 12:00:00.000004   5 000 ECU1 BCL- DFLT log info V 1 [CommandChannelStub OnNaviNextTurnInfo Navigation next turn info: Action: 2, Turn: 2, Road: X, totalDistance: 767, remainDistance: 52]\\n');",
+    "        process.stdout.write('2026/10/25 12:00:00.000005   6 000 ECU1 BCL- DFLT log info V 1 [Assistant guidence info: Action: 1, cameraSpeed: 80, remainDistance: 300]\\n');",
+    "        process.stdout.write('2026/10/25 12:00:00.000006   7 000 ECU1 BCL- DFLT log info V 1 [CarLife session started]\\n');",
     "    }",
     "    var until = Date.now() + 30000;",
     "    var t = setInterval(function () {",
@@ -312,7 +312,7 @@ async function main() {
 
     /* The connection comes up and DLT flows. */
     setMode('stream');
-    r = await waitFor(p, 'all DLT lines', function (r) { return r.dlt.run && r.dlt.run.lines === 110; });
+    r = await waitFor(p, 'all DLT lines', function (r) { return r.dlt.run && r.dlt.run.lines === 106; });
     var run = r.dlt.run;
     ok('receiving: state', r.dlt.state === 'receiving', r.dlt.state);
     ok('receiving: failure streak reset', r.dlt.failed_runs === 0, r.dlt.failed_runs);
@@ -322,14 +322,13 @@ async function main() {
         r.carplay[0].msg.indexOf('Adding display: 2') > 0, JSON.stringify(r.carplay));
     ok('receiving: marker also in the marker ring', r.markers.length === 1 && r.markers[0].msg === r.carplay[0].msg, JSON.stringify(r.markers));
     ok('receiving: AVB stream line routed', r.avb.length === 1 && r.avb[0].msg.indexOf('301a9ee') > 0, JSON.stringify(r.avb));
-    ok('receiving: CarLife lines kept', r.carlife && r.carlife.lines.length === 6 &&
-        r.carlife.lines.filter(function (l) { return /CarLife session/.test(l.msg); }).length === 3, JSON.stringify(r.carlife && r.carlife.lines));
-    ok('receiving: an app mostly about CarLife learnt, its other lines kept in its own ring',
-        Object.keys(r.carlife.apps).join() === 'CLM1' && r.carlife.apps.CLM1.length === 2 && /CarLife session 2/.test(r.carlife.apps.CLM1[0].msg) &&
-        /video channel 2 opened/.test(r.carlife.apps.CLM1[1].msg), JSON.stringify(r.carlife.apps));
-    ok('receiving: a busy app that mentions Baidu now and then is not learnt', !r.carlife.apps.NAVI, Object.keys(r.carlife.apps).join());
-    ok('receiving: DLT apps counted', r.carlife.dlt_apps['CLM1/MAIN'].carlife === 3 && r.carlife.dlt_apps['CLM1/VIDE'].lines === 1 &&
-        r.carlife.dlt_apps['NAVI/ROUT'].lines === 103 && r.carlife.dlt_apps['NAVI/ROUT'].carlife === 3 &&
+    ok('receiving: nav ring keeps turn and camera lines, video spam cannot evict them',
+        r.carlife && r.carlife.nav.length === 2 && /Navigation next turn info:.*Road: X.*remainDistance: 52/.test(r.carlife.nav[0].msg) &&
+        /Assistant guidence info:.*cameraSpeed: 80/.test(r.carlife.nav[1].msg), JSON.stringify(r.carlife && r.carlife.nav));
+    ok('receiving: general ring drops the 100 Cinemo video spam lines, keeps CarLife text',
+        r.carlife.lines.length === 3 && r.carlife.lines.every(function (l) { return !/DecodeFrameAsync/.test(l.msg); }) &&
+        r.carlife.lines.filter(function (l) { return /CarLife session started/.test(l.msg); }).length === 1, JSON.stringify(r.carlife.lines));
+    ok('receiving: DLT apps counted', r.carlife.dlt_apps['BCL-/DFLT'].lines === 103 && r.carlife.dlt_apps['BCL-/DFLT'].carlife === 103 &&
         r.carlife.dlt_apps['SYS0/SYS0'].carlife === 0, JSON.stringify(r.carlife.dlt_apps));
     ok('receiving: one recovery log line', count(r.patchd, /dlt-receive: receiving DLT after \d+ failed starts/) === 1, r.patchd.join('\n'));
     var runsAtStream = r.dlt.runs;
@@ -353,7 +352,7 @@ async function main() {
         return r.dlt.runs > runsAtStream && r.dlt.state === 'starting';
     });
     x = r.dlt.last_exit;
-    ok('ended: last exit is the receiving run', x.signal === 'SIGTERM' && x.code === null && x.lines === 110 && x.first_data !== null, JSON.stringify(x));
+    ok('ended: last exit is the receiving run', x.signal === 'SIGTERM' && x.code === null && x.lines === 106 && x.first_data !== null, JSON.stringify(x));
     ok('ended: the new run starts empty', r.dlt.run.lines === 0 && r.dlt.run.first_data === null && r.dlt.run.last_data === null &&
         r.dlt.run.messages === '', JSON.stringify(r.dlt.run));
     ok('ended: a run with data is not a failure', r.dlt.failed_runs === 0, r.dlt.failed_runs);

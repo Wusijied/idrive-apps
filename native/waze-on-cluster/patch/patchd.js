@@ -1445,44 +1445,41 @@ function isDltAvbMarker(line) {
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
-/* CarLife 的只读摸底：CarLife 和 carplay 一样多半只写 DLT。
- * - 提到 CarLife 的行进 carlifeLines。
- * - 某个 DLT 应用（APID）提到 CarLife 满 CARLIFE_LEARN 行、且占它所有行的至少
- *   1/CARLIFE_SHARE 时，算作 CarLife 的应用（最多 CARLIFE_APIDS 个），它之后的
- *   全部行进它自己的环（每个 CARLIFE_APP_RING 行）。只偶尔提到 CarLife 的高频
- *   应用（导航、HMI 等）占比不够，不会被算进来，也挤不掉别的应用的行。
- * - dltApps 数每个 APID/CTID 的行数，用来认出 CarLife 的应用号。
+/* CarLife 的 DLT 行。CarLife（和 carplay 一样）主要写 DLT，为 CarLife 仪表/HUD
+ * 工作采集。实车证实 CarLife 的日志绝大多数是 Cinemo 视频解码刷屏，会把真正要
+ * 的转向/限速行挤出环，所以：
+ * - 导航/引导相关的行（转向、限速、电子眼）进专用环 carlifeNav，视频刷屏挤不掉它。
+ * - 其余提到 CarLife 的行进 carlifeLines，但先滤掉 Cinemo 视频解码噪声。
+ * - dltApps 按 APID/CTID 数行与 CarLife 命中数，用来认 CarLife 的应用号。
  * 都有上限。 */
-var CARLIFE_DLT = /carlife|car_life|baidu|clife|bdcl/i;
-var CARLIFE_RING = 800, CARLIFE_APP_RING = 300, CARLIFE_APIDS = 5, CARLIFE_LEARN = 3, CARLIFE_SHARE = 20;
-var DLT_APPS_MAX = 400, CARLIFE_LINE_MAX = 1024;
-var carlifeLines = [], carlifeAppLines = {}, dltApps = {}, dltAppsCount = 0, dltApids = {}, dltApidsCount = 0;
+var CARLIFE_APID = { 'BCL-': 1, 'CRL-': 1 };
+var CARLIFE_KW = /carlife|car_life|baidu|clife|bdcl/i;
+/* 实车里 CarLife 转向/辅助引导的日志文本（非符号名）：
+ * "Navigation next turn info: ... Road: ... remainDistance: ..."、
+ * "onNaviNextTurnInfo"、"Assistant guidence info: ... cameraSpeed: ..."、"turnKind"。 */
+var CARLIFE_NAV = /NaviNextTurn|Navigation next turn|AssistantGuide|Assistant guid|turnKind|cameraSpeed|turnIconData|naviTurn/i;
+/* CarLife 的 Cinemo 视频解码刷屏，占其日志绝大多数，滤掉以免挤占环。 */
+var CARLIFE_SPAM = /CinemoProjection|io-nme|NmeVideo|NmeLiveVideo|NmeDeviceMSDK|\bMSDK\b|vdisplay|WriteVideo|DecodeFrame|CinemoEventQueue|player_print|GetHDL|RunFrameVPP/;
+var CARLIFE_RING = 400, CARLIFE_NAV_RING = 400, DLT_APPS_MAX = 400, CARLIFE_LINE_MAX = 1024;
+var carlifeLines = [], carlifeNav = [], dltApps = {}, dltAppsCount = 0;
 /* "2026/11/30 10:22:33.099603     545765 115 MGHS ACP- CCLG log info V 2 [...]" */
 var DLT_LINE = /^\S+ \S+\s+\d+ \d+ (\S+) (\S+) (\S+) (\S+) (\S+)/;
 function noteDltLine(line, now) {
     var m = DLT_LINE.exec(line);
-    var apid = m ? m[2] : '?', key = m ? m[2] + '/' + m[3] : '?';
+    var key = m ? m[2] + '/' + m[3] : '?';
     var a = dltApps[key];
     if (!a && dltAppsCount < DLT_APPS_MAX) { a = dltApps[key] = { lines: 0, carlife: 0, last: 0, type: m ? m[4] + ' ' + m[5] : '' }; dltAppsCount++; }
     if (a) { a.lines++; a.last = now; }
-    var p = dltApids[apid];
-    if (!p && dltApidsCount < DLT_APPS_MAX) { p = dltApids[apid] = { lines: 0, carlife: 0 }; dltApidsCount++; }
-    if (p) p.lines++;
-    var text = null;
-    if (CARLIFE_DLT.test(line)) {
-        text = own(line.slice(0, CARLIFE_LINE_MAX));
-        if (a) a.carlife++;
-        if (p) p.carlife++;
-        carlifeLines.push({ t: now, msg: text });
-        if (carlifeLines.length > CARLIFE_RING) carlifeLines.shift();
-        if (m && p && !carlifeAppLines[apid] && Object.keys(carlifeAppLines).length < CARLIFE_APIDS &&
-                p.carlife >= CARLIFE_LEARN && p.carlife * CARLIFE_SHARE >= p.lines)
-            carlifeAppLines[apid] = [];
+    if (CARLIFE_NAV.test(line)) {
+        carlifeNav.push({ t: now, msg: own(line.slice(0, CARLIFE_LINE_MAX)) });
+        if (carlifeNav.length > CARLIFE_NAV_RING) carlifeNav.shift();
     }
-    var ring = m && carlifeAppLines[apid];
-    if (ring) {
-        ring.push({ t: now, msg: text || own(line.slice(0, CARLIFE_LINE_MAX)) });
-        if (ring.length > CARLIFE_APP_RING) ring.shift();
+    if (CARLIFE_APID[m ? m[2] : ''] || CARLIFE_KW.test(line)) {
+        if (a) a.carlife++;
+        if (!CARLIFE_SPAM.test(line)) {
+            carlifeLines.push({ t: now, msg: own(line.slice(0, CARLIFE_LINE_MAX)) });
+            if (carlifeLines.length > CARLIFE_RING) carlifeLines.shift();
+        }
     }
 }
 
@@ -2581,8 +2578,7 @@ function logsRings() {
     return { ev: 'logs', now: Date.now(), carplay: carplayLines.slice(), markers: markerLines.slice(), avb: avbLines.slice(),
              dlt: Object.assign({}, dlt, { window: undefined }), patchd: logLines.slice(),
              capture: captureLines.slice(),
-             carlife: { lines: carlifeLines.slice(), apps: Object.keys(carlifeAppLines).reduce(function (o, k) { o[k] = carlifeAppLines[k].slice(); return o; }, {}),
-                        dlt_apps: dltApps } };
+             carlife: { nav: carlifeNav.slice(), lines: carlifeLines.slice(), dlt_apps: dltApps } };
 }
 
 /* For the remote diagnostic endpoint: the rings with the capture window and
