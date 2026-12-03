@@ -290,6 +290,16 @@ car's own networks, Wi-Fi network names, phone and device names, keys and
 tokens are replaced by tags (one address keeps one tag within an archive).
 The coding image, core dumps and the deploy tool's tokens, credentials and
 sources are left out.
+`carlife-*.txt` describe Baidu CarLife on the unit, read only
+(`patch/carlife_probe.js`): every process, every file in /usr/bin and
+/usr/sbin (where carplay and aapd are; an ELF that names CarLife near its
+start is marked), files and units named like it,
+its journal lines, USB devices, sockets, the processes that map its
+libraries (root's part, in the snapshot) and its vsomeip entries;
+`patchd-logs.json`'s `carlife` holds its DLT lines and a count of lines per
+DLT app. `carlife-bin/` holds its executables and libraries, gzipped, at
+most 6 MiB in all (firmware files, not scrubbed); `carlife-bin.txt` lists
+what was left out and why.
 
 - The render's log: `/var/opt/waze-on-cluster/log/waze-on-cluster.log`
   (and `.log.1`), in UTC.

@@ -44,7 +44,7 @@
  *                                   or Android Auto's, is pending; never
  *                                   stops/restarts carplay or aapd.
  *                                   reboot-reply carries ok/reason.
- *                  {"cmd":"logs"}   carplay + marker + avb log lines, dlt-receive health, patchd log,
+ *                  {"cmd":"logs"}   carplay + marker + avb log lines, CarLife DLT lines, dlt-receive health, patchd log,
  *                                   the capture service's log ("capture")
  *                                   (to the asker, read-only). LOGS_SOCK
  *                                   (root:systemd-journal, 0660: Save logs)
@@ -1445,6 +1445,47 @@ function isDltAvbMarker(line) {
 var dltErrorLogged = false;
 function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
 
+/* CarLife 的只读摸底：CarLife 和 carplay 一样多半只写 DLT。
+ * - 提到 CarLife 的行进 carlifeLines。
+ * - 某个 DLT 应用（APID）提到 CarLife 满 CARLIFE_LEARN 行、且占它所有行的至少
+ *   1/CARLIFE_SHARE 时，算作 CarLife 的应用（最多 CARLIFE_APIDS 个），它之后的
+ *   全部行进它自己的环（每个 CARLIFE_APP_RING 行）。只偶尔提到 CarLife 的高频
+ *   应用（导航、HMI 等）占比不够，不会被算进来，也挤不掉别的应用的行。
+ * - dltApps 数每个 APID/CTID 的行数，用来认出 CarLife 的应用号。
+ * 都有上限。 */
+var CARLIFE_DLT = /carlife|car_life|baidu|clife|bdcl/i;
+var CARLIFE_RING = 800, CARLIFE_APP_RING = 300, CARLIFE_APIDS = 5, CARLIFE_LEARN = 3, CARLIFE_SHARE = 20;
+var DLT_APPS_MAX = 400, CARLIFE_LINE_MAX = 1024;
+var carlifeLines = [], carlifeAppLines = {}, dltApps = {}, dltAppsCount = 0, dltApids = {}, dltApidsCount = 0;
+/* "2026/11/30 10:22:33.099603     545765 115 MGHS ACP- CCLG log info V 2 [...]" */
+var DLT_LINE = /^\S+ \S+\s+\d+ \d+ (\S+) (\S+) (\S+) (\S+) (\S+)/;
+function noteDltLine(line, now) {
+    var m = DLT_LINE.exec(line);
+    var apid = m ? m[2] : '?', key = m ? m[2] + '/' + m[3] : '?';
+    var a = dltApps[key];
+    if (!a && dltAppsCount < DLT_APPS_MAX) { a = dltApps[key] = { lines: 0, carlife: 0, last: 0, type: m ? m[4] + ' ' + m[5] : '' }; dltAppsCount++; }
+    if (a) { a.lines++; a.last = now; }
+    var p = dltApids[apid];
+    if (!p && dltApidsCount < DLT_APPS_MAX) { p = dltApids[apid] = { lines: 0, carlife: 0 }; dltApidsCount++; }
+    if (p) p.lines++;
+    var text = null;
+    if (CARLIFE_DLT.test(line)) {
+        text = own(line.slice(0, CARLIFE_LINE_MAX));
+        if (a) a.carlife++;
+        if (p) p.carlife++;
+        carlifeLines.push({ t: now, msg: text });
+        if (carlifeLines.length > CARLIFE_RING) carlifeLines.shift();
+        if (m && p && !carlifeAppLines[apid] && Object.keys(carlifeAppLines).length < CARLIFE_APIDS &&
+                p.carlife >= CARLIFE_LEARN && p.carlife * CARLIFE_SHARE >= p.lines)
+            carlifeAppLines[apid] = [];
+    }
+    var ring = m && carlifeAppLines[apid];
+    if (ring) {
+        ring.push({ t: now, msg: text || own(line.slice(0, CARLIFE_LINE_MAX)) });
+        if (ring.length > CARLIFE_APP_RING) ring.shift();
+    }
+}
+
 /* dlt-receive's health, so an empty DLT capture can be told apart from no
  * CarPlay activity. Each start of dlt-receive is a run: its DLT lines, when the
  * first and last arrived, and the last DLT_TAIL chars of its own messages
@@ -1552,6 +1593,7 @@ function followDlt() {
             } else {
                 run.lines++;
             }
+            if (!isDltClientMsg(line)) noteDltLine(end < line.length ? line.slice(0, end) : line, now);
             if (isMarker(line)) {
                 var trimmed = end < line.length ? line.slice(0, end) : line;
                 pushCarplay({ t: now, msg: own('DLT ' + trimmed.slice(0, 4096)), marker: true });
@@ -2538,7 +2580,9 @@ function operate(target, label, fn) {
 function logsRings() {
     return { ev: 'logs', now: Date.now(), carplay: carplayLines.slice(), markers: markerLines.slice(), avb: avbLines.slice(),
              dlt: Object.assign({}, dlt, { window: undefined }), patchd: logLines.slice(),
-             capture: captureLines.slice() };
+             capture: captureLines.slice(),
+             carlife: { lines: carlifeLines.slice(), apps: Object.keys(carlifeAppLines).reduce(function (o, k) { o[k] = carlifeAppLines[k].slice(); return o; }, {}),
+                        dlt_apps: dltApps } };
 }
 
 /* For the remote diagnostic endpoint: the rings with the capture window and

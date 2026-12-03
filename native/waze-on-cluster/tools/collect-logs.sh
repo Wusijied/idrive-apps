@@ -32,6 +32,8 @@
 # patchd-logs.json: patchd's carplay, marker and AVB lines and its DLT
 # reader's health, and incidents.txt: the tools' INCIDENT lines with the
 # boots and this export, oldest first (logs_extra.js).
+# carlife-*.txt: what CarLife runs as and with on the unit, and carlife-bin/:
+# its executables and libraries, gzipped, within a budget (carlife_probe.js).
 # Everything is gathered in a folder of its own, then scrubbed into the
 # archive's (logs_extra.js scrub: VINs, MAC and IP addresses, network and
 # device names, keys and tokens); a file that cannot be scrubbed is left out.
@@ -128,6 +130,10 @@ if [ -f "$HERE/logs_extra.js" ]; then
     fi
     "$NODE" "$HERE/logs_extra.js" patchd "$DIR" > /dev/null 2>&1
 fi
+# CarLife 的只读摸底（carlife_probe.js report）：进程、文件、单元、日志、USB、网络。
+if [ -f "$HERE/carlife_probe.js" ]; then
+    "$NODE" "$HERE/carlife_probe.js" report "$DIR" > /dev/null 2>&1
+fi
 
 ls -l /var/opt/cluster-render /var/opt/waze-on-cluster /var/opt/waze-on-cluster/journal /var/opt/waze-on-cluster/saved \
     /run/waze-on-cluster-journal > "$DIR/ls.txt" 2>&1
@@ -159,6 +165,11 @@ if [ -f "$HERE/logs_extra.js" ]; then
         echo "the scrub failed; what it had not written is left out" >> "$STAGE/$NAME/left-out.txt"
 else
     echo "no scrubber; everything is left out" > "$STAGE/$NAME/left-out.txt"
+fi
+# CarLife 的可执行文件和库：固件文件，不含个人信息，不经脱敏，gzip 后放进
+# carlife-bin/，总量有上限（carlife_probe.js binaries）。
+if [ -f "$HERE/carlife_probe.js" ]; then
+    "$NODE" "$HERE/carlife_probe.js" binaries "$DIR" "$STAGE/$NAME/carlife-bin" > /dev/null 2>&1
 fi
 
 if ! tar -cf "$STAGE/$NAME.tar" -C "$STAGE" "$NAME" 2>/dev/null || ! gzip -c "$STAGE/$NAME.tar" > "$PART" ||
