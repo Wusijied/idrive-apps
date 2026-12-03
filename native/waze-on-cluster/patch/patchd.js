@@ -1454,10 +1454,13 @@ function own(s) { return Buffer.from(s, 'utf8').toString('utf8'); }
  * 都有上限。 */
 var CARLIFE_APID = { 'BCL-': 1, 'CRL-': 1 };
 var CARLIFE_KW = /carlife|car_life|baidu|clife|bdcl/i;
-/* 实车里 CarLife 转向/辅助引导的日志文本（非符号名）：
- * "Navigation next turn info: ... Road: ... remainDistance: ..."、
- * "onNaviNextTurnInfo"、"Assistant guidence info: ... cameraSpeed: ..."、"turnKind"。 */
-var CARLIFE_NAV = /NaviNextTurn|Navigation next turn|AssistantGuide|Assistant guid|turnKind|cameraSpeed|turnIconData|naviTurn/i;
+/* 实车里每次 1Hz 转向更新会打 6 条 DLT 行，其中 4 条（CarLifeServiceIFProxy、
+ * carlife.control.driver、GuidanceInfoProxy、PBStringToNaviNextTurnInfo）只是转发
+ * 包装、没有字段，推送链路已验证（0xfb1b 解出），nav 环只留带载荷的两类行：
+ * 转向 "Navigation next turn info: ... Road: ... remainDistance: ..." 和
+ * 辅助/电子眼 "Assistant guidence info: ... cameraSpeed: ..."。这样 400 行从约 66
+ * 秒拉长到约 6 分钟，更容易抓到电子眼/限速。包装行仍进 carlifeLines，不丢。 */
+var CARLIFE_NAV = /Navigation next turn info:|Assistant guid[ae]nce info:|cameraSpeed/i;
 /* CarLife 的 Cinemo 视频解码刷屏，占其日志绝大多数，滤掉以免挤占环。 */
 var CARLIFE_SPAM = /CinemoProjection|io-nme|NmeVideo|NmeLiveVideo|NmeDeviceMSDK|\bMSDK\b|vdisplay|WriteVideo|DecodeFrame|CinemoEventQueue|player_print|GetHDL|RunFrameVPP/;
 var CARLIFE_RING = 400, CARLIFE_NAV_RING = 400, DLT_APPS_MAX = 400, CARLIFE_LINE_MAX = 1024;

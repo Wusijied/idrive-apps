@@ -291,9 +291,10 @@ tokens are replaced by tags (one address keeps one tag within an archive).
 The coding image, core dumps and the deploy tool's tokens, credentials and
 sources are left out.
 `patchd-logs.json`'s `carlife` field holds, for the cluster/HUD work on
-CarLife: `nav` (its turn and speed-camera guidance lines, kept apart so its
-video-decode log spam cannot evict them), `lines` (its other DLT lines, that
-spam filtered out) and `dlt_apps` (a per-DLT-app line count).
+CarLife: `nav` (its turn and speed-camera guidance payload lines only, the
+1 Hz forwarding wrappers left out so the ring spans minutes not seconds, and
+its video-decode log spam cannot evict them), `lines` (its other DLT lines,
+that spam filtered out) and `dlt_apps` (a per-DLT-app line count).
 
 - The render's log: `/var/opt/waze-on-cluster/log/waze-on-cluster.log`
   (and `.log.1`), in UTC.
