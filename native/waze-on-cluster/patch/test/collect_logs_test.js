@@ -246,7 +246,7 @@ cp.execFileSync('rm', ['-rf', path.join(U, 'var/opt/public/sin/recmgr'), path.jo
 var snap3 = path.join(dir, 'snap3');
 fs.mkdirSync(snap3);
 cp.execFileSync(process.execPath, [path.join(CUR, 'logs_extra.js'), 'snapshot', snap3], { env: XENV });
-assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'carlife-root.txt', 'carlife-vsomeip.txt', 'core-dumps.txt', 'restartInfo-crashhandler.xml']);
+assert.deepStrictEqual(fs.readdirSync(snap3).sort(), ['aapd-crashes.txt', 'core-dumps.txt', 'restartInfo-crashhandler.xml']);
 assert(fs.readFileSync(path.join(snap3, 'core-dumps.txt'), 'utf8').indexOf('kerneldump') < 0);
 console.log('ok   a hung sqlite3 is killed at 2 s; what is absent is left out');
 

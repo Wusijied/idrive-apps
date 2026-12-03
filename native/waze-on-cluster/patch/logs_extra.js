@@ -56,10 +56,6 @@
  *                          CONTEXTS crashes, where it crashed: signal,
  *                          kernel stack, executable mappings, crash ids and
  *                          summary (aapdCrashesText)
- *       carlife-root.txt, carlife-vsomeip.txt
- *                          the processes that map CarLife's libraries and
- *                          the vsomeip config entries of its services
- *                          (carlife_probe.js snapshotParts)
  *
  *   node logs_extra.js patchd <dir>
  *       patchd-logs.json: patchd's carplay, marker and AVB lines, its DLT
@@ -323,14 +319,7 @@ function snapshot(dir) {
         ['recmgr-crashes.txt', crashesText],
         ['core-dumps.txt', dumpsText],
         ['aapd-crashes.txt', aapdCrashesText],
-    ].concat(carlifeParts()));
-}
-
-/* CarLife 的只读摸底中只有 root 能读的部分（carlife_probe.js）；模块缺失或
- * 出错时只少这一部分。 */
-function carlifeParts() {
-    try { return require('./carlife_probe.js').snapshotParts(); }
-    catch (e) { return [['carlife-root.txt', function () { return '(carlife_probe.js: ' + (e.code || e.message) + ')\n'; }]]; }
+    ]);
 }
 
 /* The snapshot into SNAPSHOT.new, then renamed into place whole: a copy

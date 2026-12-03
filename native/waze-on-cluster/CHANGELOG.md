@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+CarLife 诊断仅保留 DLT 日志，保存日志时不再打包程序文件或收集进程、USB 与网络信息。
+
 ## 0.14.28
 
 保存日志时只读收集百度 CarLife 的进程、程序文件、服务、日志、USB 和网络情况，以及 DLT 里 CarLife 的行，为以后支持 CarLife 仪表地图做准备。CarLife 的程序文件压缩后放进日志包，总量不超过 6 MB。
