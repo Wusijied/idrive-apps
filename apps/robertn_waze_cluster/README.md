@@ -6,6 +6,9 @@ iDrive 7. It can also show it on the head-up display (experimental).
 - **CarPlay:** Waze, Apple Maps or Google Maps. During a route, Apple Maps
   and Google Maps also show their arrival-time card on the cluster.
 - **Android Auto:** Google Maps.
+- During navigation, a turn prompt appears at the top of the cluster and an
+  arrival-time capsule at the bottom. They clear when the route ends or the
+  map is turned off.
 
 Whether your car and its software are supported can differ for CarPlay and
 Android Auto. The app's **Status** for each tells you.

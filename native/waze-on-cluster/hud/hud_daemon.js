@@ -3,10 +3,10 @@
 'use strict';
 
 /*
- * Native simple HUD daemon (waze-on-cluster-hud.service).
+ * Native HUD daemon (waze-on-cluster-hud.service).
  * Runs as hmi_5000 (SupplementaryGroups=tm_oap_app), owns font unpacking,
- * 800x480 RGBA rendering, parked validation, Baidu traffic light recognition,
- * and direct output to /dev/shm/cluster-render/render.sock.
+ * HUD rendering, cluster turn/ETA prompts, parked validation, Baidu traffic
+ * light recognition, and output to /dev/shm/cluster-render/render.sock.
  *
  * The OAP app (robertn_waze_cluster) connects over /dev/shm/waze-on-cluster/hud.sock
  * as a thin bridge: sends validation start/stop commands, forwards BMW
@@ -21,6 +21,7 @@ var nav = require('./hud_navigation.js');
 var renderer = require('./hud_renderer.js');
 var Font = require('./hud_font.js');
 var Output = require('./hud_output.js');
+var PanelOutput = require('./hud_panel_output.js');
 var scenarios = require('./hud_validation_scenarios.js');
 var HudTrafficReader = require('./hud_traffic_reader.js').HudTrafficReader;
 var NativeGuidanceReader = require('./hud_someip_guidance.js').NativeGuidanceReader;
@@ -154,6 +155,7 @@ function HudEngine(options) {
     });
     this.renderSocket = o.renderSocket || RENDER_SOCK;
     this.outputFactory = o.outputFactory || ((keepShown, onState, layout) => new Output(this.renderSocket, keepShown, onState, this.log, layout));
+    this.panelOutputFactory = o.panelOutputFactory || (() => new PanelOutput(this.renderSocket, this.log));
     this.fontLoader = o.fontLoader || (() => new Font(require('./hud_font_data.js')));
     this.intervalMs = o.intervalMs || 500;
     this.staleMs = o.staleMs || 5000;
@@ -173,6 +175,8 @@ function HudEngine(options) {
     this.state = 'off';
     this.reason = '';
     this.output = null;
+    this.panelOutput = null;
+    this.clusterPromptsEnabled = false;
     this.frame = null;
     this.drawKey = null;
     this.lastState = null;
@@ -211,7 +215,30 @@ HudEngine.prototype._onNativeAvailability = function(up) {
         this.nativeState = null;
     }
     this._changed();
-    if (up && this.enabled && !this.suspended && !this.validation) this.tick();
+    if (up && this.shouldRun() && !this.validation) this.tick();
+};
+
+HudEngine.prototype.shouldRun = function() {
+    return this.clusterPromptsEnabled || (this.enabled && !this.suspended);
+};
+
+HudEngine.prototype.updatePanelPrompts = function(state) {
+    if (!this.clusterPromptsEnabled) return;
+    if (!this.panelOutput && (!state || state.state !== 'navigating')) return;
+    try {
+        if (!this.font) this.font = this.fontLoader();
+        if (!this.panelOutput) this.panelOutput = this.panelOutputFactory();
+        this.panelOutput.update(state, this.font);
+    } catch (err) {
+        this.log.warn('navigation prompts render failed: ' + (err && err.message ? err.message : String(err)));
+    }
+};
+
+HudEngine.prototype.closePanelPrompts = function() {
+    if (this.panelOutput) {
+        this.panelOutput.close();
+        this.panelOutput = null;
+    }
 };
 
 HudEngine.prototype.layout = function() {
@@ -258,15 +285,20 @@ HudEngine.prototype.start = function() {
 HudEngine.prototype.stop = function() {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.enabled = false;
+    this.clusterPromptsEnabled = false;
+    this.closePanelPrompts();
     this.suspend();
 };
 
 HudEngine.prototype.settings = function(settings) {
     var prevSupport = this.supported;
+    var prevClusterPrompts = this.clusterPromptsEnabled;
     var prevKeepShown = this.keepShown;
     var prevLayout = [this.hudWidthPct, this.hudOffsetX, this.hudOffsetY].join(',');
     var prevFont = this.hudFontPct;
     var prevStyle = this.hudStyle;
+    this.clusterPromptsEnabled = !!settings && (settings.cluster === 1 || settings.cluster === true);
+    if (prevClusterPrompts && !this.clusterPromptsEnabled) this.closePanelPrompts();
     this.supported = !!settings && (settings.hud_simple === 0 || settings.hud_simple === 1);
     var keepShown = settings && settings.hud_keep_shown;
     this.keepShown = keepShown === 0 || keepShown === 1 ? keepShown === 1 : null;
@@ -296,13 +328,19 @@ HudEngine.prototype.settings = function(settings) {
         if ((prevFont !== this.hudFontPct || prevStyle !== this.hudStyle) && this.lastState && this.frame) this.draw(this.lastState, this.lastLabel);
         this._changed();
     }
+    if (prevClusterPrompts !== this.clusterPromptsEnabled) {
+        this.generation++;
+        this.nativeRetryAt = 0;
+        this.updatePanelPrompts(null);
+        if (this.shouldRun() && !this.validation) this.tick();
+    }
 };
 
 HudEngine.prototype.suspend = function() {
     var hadChange = !this.suspended || this.validation !== null || this.output !== null;
     this.suspended = true;
     this.traffic.reset();
-    if (this.nativeGuidance) this.nativeGuidance.stop();
+    if (this.nativeGuidance && !this.clusterPromptsEnabled) this.nativeGuidance.stop();
     this.nativeRetryAt = 0;
     this.nativeVerified = false;
     this.nativeInactiveSince = null;
@@ -333,6 +371,7 @@ HudEngine.prototype.suspend = function() {
 
 HudEngine.prototype.hide = function(state, reason) {
     this.drawKey = null;
+    this.updatePanelPrompts(null);
     if (this.frame) {
         this.frame = null;
         if (this.output) this.output.update(null, false);
@@ -347,6 +386,7 @@ HudEngine.prototype.hide = function(state, reason) {
 
 HudEngine.prototype.endNavigation = function(reason) {
     this.idleReason = reason || '';
+    this.updatePanelPrompts(null);
     var prev = this.lastNav && this.lastState && this.lastState.state === 'navigating' ? this.lastState : null;
     if (this.lastNav) {
         this.lastNav = 0;
@@ -377,6 +417,7 @@ HudEngine.prototype.startValidation = function(owner, parked) {
         return;
     }
     this.log.info('starting parked HUD validation (' + scenarios.length + ' scenarios)');
+    this.updatePanelPrompts(null);
     this.suspend();
     this.suspended = false;
     this.lastNav = 0;
@@ -405,6 +446,8 @@ HudEngine.prototype.stopValidation = function() {
 };
 
 HudEngine.prototype.draw = function(state, label) {
+    this.updatePanelPrompts(state);
+    if (!this.enabled || this.suspended) return;
     var key = JSON.stringify([state, label, this.hudFontPct, this.hudStyle]);
     if (this.drawKey === key) return;
     try {
@@ -466,7 +509,7 @@ HudEngine.prototype.tickValidation = function() {
 };
 
 HudEngine.prototype.handleNav = function(rawState) {
-    if (!this.enabled || this.suspended || this.validation) return;
+    if (!this.shouldRun() || this.validation) return;
     if (rawState && rawState.state === 'navigating' && this.nativeGuidance) {
         var info = this.nativeGuidance;
         if (info.guidanceField && info.guidanceField('state') === 'CALCULATING_ROUTE') {
@@ -505,6 +548,12 @@ HudEngine.prototype.handleNav = function(rawState) {
     }
     this.arrivedUntil = 0;
     this.lastNav = Date.now();
+    this.lastState = state;
+    if (!this.enabled || this.suspended) {
+        this.lastTrafficNav = state;
+        this.updatePanelPrompts(state);
+        return;
+    }
     /* 当上游未提供初始路段距离时，按当前路口跟踪初始距离以驱动进度条。 */
     if (state.state === 'navigating' && state.initialDistanceM === null && state.distanceM !== null) {
         var mKey = [state.maneuverId, state.direction, state.roundaboutExit, state.nextRoad, state.instruction].join('|');
@@ -673,7 +722,7 @@ HudEngine.prototype.logOapQuery = function(state, query) {
 };
 
 HudEngine.prototype.handleOapNav = function(rawState, laneInfo, query) {
-    if (!this.enabled || this.suspended || this.validation) return;
+    if (!this.shouldRun() || this.validation) return;
     var state = nav.snapshot(rawState);
     this.logOapQuery(state, query);
     this.logLaneInput('OAP', state, laneInfo);
@@ -686,7 +735,7 @@ HudEngine.prototype.handleOapNav = function(rawState, laneInfo, query) {
 };
 
 HudEngine.prototype.handleNavError = function(reason) {
-    if (!this.enabled || this.suspended || this.validation) return;
+    if (!this.shouldRun() || this.validation) return;
     var hadOapLanes = this.oapState && this.oapState.lanes.length;
     this.oapState = null;
     this.lastOapNav = 0;
@@ -702,10 +751,12 @@ HudEngine.prototype.handleNavError = function(reason) {
 };
 
 HudEngine.prototype.tick = function() {
-    if (!this.enabled || this.suspended) return;
+    if (!this.shouldRun()) return;
     if (this.validation) {
-        if (this.clock() >= this.validation.parkedUntil) this.stopValidation();
-        else this.tickValidation();
+        if (this.enabled && !this.suspended) {
+            if (this.clock() >= this.validation.parkedUntil) this.stopValidation();
+            else this.tickValidation();
+        }
         return;
     }
     var now = Date.now();
@@ -725,7 +776,7 @@ HudEngine.prototype.tick = function() {
         Promise.resolve().then(function() {
             return self.nativeGuidance.read();
         }).then(function(reply) {
-            if (!self.enabled || self.suspended || self.validation || generation !== self.generation) return;
+            if (!self.shouldRun() || self.validation || generation !== self.generation) return;
             self.nativeRetryAt = 0;
             var laneInfo = {};
             var parsed = nav.fromBmw(reply, laneInfo);
@@ -752,7 +803,7 @@ HudEngine.prototype.tick = function() {
                 }
             }
         }, function(err) {
-            if (!self.enabled || self.suspended || self.validation || generation !== self.generation) return;
+            if (!self.shouldRun() || self.validation || generation !== self.generation) return;
             self.nativeState = null;
             if (self.nativeVerified) {
                 self.nativeVerified = false;
@@ -772,7 +823,7 @@ HudEngine.prototype.tick = function() {
         this.hide(this.idleReason ? 'unavailable' : 'waiting', this.idleReason);
     }
     // 巡航可独立取投屏帧，即使车机导航服务尚未返回转向。
-    if (this.navBusy) return;
+    if (!this.enabled || this.suspended || this.navBusy) return;
     if (!this.lastNav) this.readTraffic({ state: 'cruising' });
     else if (this.lastTrafficNav && this.lastTrafficNav.state === 'navigating') this.readTraffic(this.lastTrafficNav);
 };

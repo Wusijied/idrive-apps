@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Robert Nisipeanu
+'use strict';
+
+const assert = require('assert');
+const EventEmitter = require('events');
+const { HudEngine } = require('../../../native/waze-on-cluster/hud/hud_daemon.js');
+const Font = require('../../../native/waze-on-cluster/hud/hud_font.js');
+const nav = require('../../../native/waze-on-cluster/hud/hud_navigation.js');
+const prompts = require('../../../native/waze-on-cluster/hud/hud_panel_prompts.js');
+const PanelOutput = require('../../../native/waze-on-cluster/hud/hud_panel_output.js');
+
+const font = new Font(require('../../../native/waze-on-cluster/hud/hud_font_data.js'));
+const route = nav.snapshot({
+    state: 'navigating', direction: 'left', distanceM: 320, nextRoad: '示例道路',
+    remainingTimeS: 900, remainingDistanceM: 12500
+});
+const frames = prompts.render(route, font, 1800000000000);
+assert.strictEqual(frames.showTurn, true);
+assert.strictEqual(frames.showEta, true);
+assert.strictEqual(frames.turn.length, prompts.turnWidth * prompts.turnHeight * 4);
+assert.strictEqual(frames.eta.length, prompts.etaWidth * prompts.etaHeight * 4);
+assert(frames.turn.some((value, i) => i % 4 === 3 && value > 0), 'turn card has visible pixels');
+assert(frames.eta.some((value, i) => i % 4 === 3 && value > 0), 'ETA capsule has visible pixels');
+
+const inactive = prompts.render(nav.snapshot({ state: 'inactive' }), font, 1800000000000);
+assert.strictEqual(inactive.showTurn, false);
+assert.strictEqual(inactive.showEta, false);
+
+class FakeRender extends EventEmitter {
+    constructor() {
+        super();
+        this.backend = 'id7';
+        this.targets = 'panel:1920x720,hud:800x480';
+        this.ready = false;
+        this.closed = false;
+        this.layers = [];
+        this.frames = [];
+        this.changes = [];
+    }
+    connect() {}
+    image(options) { this.layers.push(options); return this.layers.length; }
+    pixels(ref, rects, pixels) { this.frames.push({ ref, rects, pixels }); }
+    set(ref, changes) { this.changes.push({ ref, changes }); }
+    close() { this.closed = true; }
+}
+const fakeRender = new FakeRender();
+const output = new PanelOutput('/unused', { info() {}, warn() {} }, fakeRender);
+fakeRender.ready = true;
+fakeRender.emit('ready');
+assert.deepStrictEqual(fakeRender.layers.map(layer => [layer.target, layer.x, layer.y, layer.w, layer.h]), [
+    ['panel', 760, 18, prompts.turnWidth, prompts.turnHeight],
+    ['panel', 700, 628, prompts.etaWidth, prompts.etaHeight]
+]);
+output.update(route, font);
+assert.strictEqual(fakeRender.frames.length, 2, 'both prompt layers receive image pixels');
+assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.visible));
+assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visible));
+output.update(null, font);
+assert(fakeRender.changes.some(change => change.ref === 1 && change.changes.visible === false));
+assert(fakeRender.changes.some(change => change.ref === 2 && change.changes.visible === false));
+output.close();
+assert.strictEqual(fakeRender.closed, true);
+
+let panelOutput;
+const engine = new HudEngine({
+    nativeGuidance: { supported: () => false, stop() {} },
+    traffic: { reset() {}, read: () => Promise.resolve(null) },
+    fontLoader: () => font,
+    panelOutputFactory: () => (panelOutput = {
+        updates: [], closed: false,
+        update(state) { this.updates.push(state); },
+        close() { this.closed = true; }
+    })
+});
+engine.settings({ cluster: 1, hud: 0, hud_simple: 0 });
+assert.strictEqual(engine.shouldRun(), true, 'cluster map enables background navigation');
+engine.handleNav(route);
+assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1].direction, 'left');
+engine.handleNav(nav.snapshot({ state: 'inactive' }));
+assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1], null, 'navigation end clears prompts');
+engine.settings({ cluster: 0, hud: 0, hud_simple: 0 });
+assert.strictEqual(panelOutput.closed, true, 'turning off the cluster map releases prompt layers');
+assert.strictEqual(engine.shouldRun(), false);
+engine.stop();
+
+console.log('通过：顶部转向卡、底部到达时间、无导航清屏及仪表地图启停');
+
+async function testBackgroundNavigationQuery() {
+    let queries = 0, latest;
+    const backgroundEngine = new HudEngine({
+        nativeGuidance: {
+            supported: () => true,
+            read: () => {
+                queries++;
+                return Promise.resolve({ events: [{ type: 'intersection', value: {
+                    direction: 'LEFT', formattedDistance: { distance: '320', unit: 'METER' }
+                } }] });
+            },
+            stop() {}
+        },
+        traffic: { reset() {}, read: () => Promise.resolve(null) },
+        fontLoader: () => font,
+        panelOutputFactory: () => ({ update(state) { latest = state; }, close() {} })
+    });
+    backgroundEngine.settings({ cluster: 1, hud: 0, hud_simple: 0 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert(queries > 0, 'cluster-only mode queries BMW guidance while the HUD is off');
+    assert.strictEqual(latest.direction, 'left');
+    backgroundEngine.settings({ cluster: 0, hud: 0, hud_simple: 0 });
+    backgroundEngine.stop();
+}
+
+testBackgroundNavigationQuery().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

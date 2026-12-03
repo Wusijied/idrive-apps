@@ -167,6 +167,7 @@ jobs:
       - run: node apps/robertn_waze_cluster/tools/test_structured_hud.js
       - run: node apps/robertn_waze_cluster/tools/test_hud_validation.js
       - run: node apps/robertn_waze_cluster/tools/test_hud_output.js
+      - run: node apps/robertn_waze_cluster/tools/test_cluster_prompts.js
       - run: node apps/robertn_waze_cluster/tools/test_i18n.js
 
   waze-on-cluster-x86:

@@ -194,6 +194,16 @@
       "mode": "0644"
     },
     {
+      "path": "hud_panel_output.js",
+      "from": "hud/hud_panel_output.js",
+      "mode": "0644"
+    },
+    {
+      "path": "hud_panel_prompts.js",
+      "from": "hud/hud_panel_prompts.js",
+      "mode": "0644"
+    },
+    {
       "path": "hud_cluster_render_client.js",
       "from": "hud/hud_cluster_render_client.js",
       "mode": "0644"
