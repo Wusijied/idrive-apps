@@ -2303,6 +2303,11 @@ test('the clock is monotonic: the default timer reads process.hrtime', () => {
     assert(Math.abs(rec._now() - (real[0] * 1000 + real[1] / 1e6)) < 1000);
 });
 
+test('a start after an end goes by recmgr\'s entry as loaded or as the list stood in an earlier boot', () => {
+    const w = makeWorld();
+    assert.strictEqual(new Recovery({ target: w.T.carplay, bootId: 'A' })._recmgrLoaded, require('../recmgr_list.js').recmgrLoadedOrSeen);
+});
+
 test('the system counts as stopping while shutdown.target is queued or active, also before the boot finished', () => {
     const w = makeWorld();
     const sc = path.join(w.dir, 'sc');

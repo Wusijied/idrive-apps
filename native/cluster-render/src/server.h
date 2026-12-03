@@ -46,6 +46,11 @@ public:
     void report(int64_t now_ms);
 
     size_t clients() const { return clients_.size(); }
+    /* Closes every client with anything on target (Compositor::uses), or
+     * with nothing at all after its hello: the target moved to its alternate
+     * slot and size (SlotManager::on_retarget), and the client connects
+     * again with the new size in its hello. */
+    void close_clients_on(int target);
     std::string status_text(int64_t now_ms) const;
     /* Stable state signature of status_text() (no ticking ages or routine
      * periodic counts), used to avoid rewriting status.txt when unchanged. */
@@ -138,6 +143,7 @@ private:
     bool stencil_ok(const LayerParams &p) const;
     /* A scene file on a target (PROTOCOL.md "Scene files"), and its edits. */
     void op_scene(Client &c, const cr::Json &j);
+    void op_cutout(Client &c, const cr::Json &j);
     void op_edit(Client &c, uint32_t ref, const cr::Json &j);
     /* The scene ref, or with into the client's layers there, hosts a target
      * (PROTOCOL.md "host", "Hosting from layers"). */

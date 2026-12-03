@@ -367,6 +367,18 @@ public:
      * flush carries it. */
     void touch(Layer *l);
 
+    /* Owner's cut-out id on the target (graph.h Graph::cutout): none of the
+     * service's layers on it draw inside r, nor inside any other cut-out
+     * there, so the display's own content shows through (a pop-up). Kept
+     * across the target's scenes; owner's go with owner (remove_owner).
+     * Null or empty r: that cut-out goes. False with *err, nothing changed,
+     * when the display can't cut layers or refused, or the target has
+     * kMaxCutouts already. */
+    bool cutout(uint64_t owner, int target, uint32_t id, const Rect *r, std::string *err);
+    static const size_t kMaxCutouts = 8;
+    /* Whether this display can cut layers (Gpu::cutouts). */
+    bool cutouts() { return gpu_->cutouts(); }
+
     /* A scene content, owned by a client (above); 0 with *err when the
      * target has one already. */
     uint32_t add_scene(uint64_t owner, int target, const SceneSource &src, bool contend, std::string *err);
@@ -461,6 +473,10 @@ public:
     void changed(Layer *l);
     void remove(uint64_t owner, uint32_t id);
     void remove_owner(uint64_t owner);
+    /* owner has anything on target: a layer (also one a host of target
+     * placed elsewhere, LayerParams::hosted), a scene, a canvas, an asset, a
+     * value, a cut-out, or a host of it or into it. */
+    bool uses(uint64_t owner, int target) const;
     /* Whether layer l may take params p (before they are set and
      * changed()): a video's display buffers and memory stay within the
      * limits; false with *err. */
@@ -651,6 +667,8 @@ private:
         bool flushing = false;   /* slots_->flushing() at the last render() */
         int64_t key_tokens = 0;  /* its key bucket's bytes (refill_keys()) */
         std::unique_ptr<Graph> graph;
+        /* The cut-outs (cutout()), by owner and id. */
+        std::map<std::pair<uint64_t, uint32_t>, Rect> cuts;
         /* Or the scene of a scene content's file: which content's, its
          * serial, and its files' bytes. */
         std::unique_ptr<FileScene> file;
@@ -918,6 +936,9 @@ private:
     bool edge_effects();
     /* The edge of the host whose rect holds e's video on target ti, or none. */
     VideoEdge edge_for(int ti, const Entry &e) const;
+    int cut_fx_ = 0;   /* the cut-outs' quads (cutout()), compiled at the first */
+    /* The target's cut-outs to its scene; false where it refused them. */
+    bool apply_cuts(Target &t);
     int atlas_view_fx_ = 0, block_view_fx_ = 0;   /* the composite's, made with the first one */
     std::string plan_error_;   /* why the last reconcile changed nothing; logged once */
     std::map<uint32_t, Entry> layers_;
