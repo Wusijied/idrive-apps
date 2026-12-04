@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+CarLife 仪表投屏改为免重启实时开关：通过 `patchd` 读写状态标志文件，由 OAP 应用内的 CarLife 分区一键开启/关闭（封面防闪烁保持常开）；同步将默认 `carlife_src_crop` 修正为等比 `1076×476`，并修复多规则裁剪日志打印。
+
 ## 0.14.33
 
 修复 0.14.31/0.14.32 实车上 CarLife 收到封面更新后主线程被自带 Seccomp 白名单以 `SIGSYS` 杀掉、30 秒看门狗超时重启车机的问题：移除不在 CarLife 白名单内的 `msync` 与 `fchmod`，改用白名单内的 `access` + `strnlen` 与 `chmod`；同步修正 `VideoPlayerStub` 四个视频钩子的 `int` 返回值透传，并在构建阶段加入导入符号白名单自检防止复发。
