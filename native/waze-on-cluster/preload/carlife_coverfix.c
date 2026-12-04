@@ -1,57 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* libcarlife_coverfix.so: deduplicates CarLife album art paths before they
- * reach BMW's HMI/cluster, stopping the cover art from flashing on every
- * lyric line (e.g. Jovi in Car sending MSG_CMD_MEDIA_INFO per lyric update
- * with the exact same JPEG bytes while libCarLife.so writes incrementing
- * albumart<N>.jpg filenames).
+/* libcarlife_coverfix.so: LD_PRELOAD helper for carlife.service on BMW MGU ID7.
  *
- * Pure C (no C++ runtime, links only libc and libdl). Loaded into
- * carlife.service via LD_PRELOAD only when waze-on-cluster-carlife-boot
- * armed this start (/run/woc-preload/carlife.env).
- *
- * ABI verified by disassembling /usr/bin/carlife (MGU ID7):
- *   CarLifeMpType::MetaData (size 0xd8 = 216 bytes, CommonAPI::Struct /
- *   libstdc++ std::tuple in reverse field order):
- *     0x00  PlayMode (16 bytes)
- *     0x10  songId   (std::string, 32 bytes)
- *     0x30  playlistNum (uint16_t) + pad + 0x34 duration (uint32_t)
- *     0x38  albumArt (std::string, 32 bytes)
- *     0x58  album    (std::string, 32 bytes)
- *     0x78  artist   (std::string, 32 bytes)
- *     0x98  song     (std::string, 32 bytes)
- *     0xb8  source   (std::string, 32 bytes)
+ * Two non-invasive, pure-C (no C++ runtime, libc + libdl only) hooks:
+ *   1. Album-art flicker fix (CarLifeMpStubDefault::setCurrentItemMetadataAttribute):
+ *      Deduplicates CarLife's incrementing albumart<N>.jpg filenames into two
+ *      alternating files (c_a.<ext> / c_b.<ext>) by content hash, rewriting
+ *      md+0x38 (albumArt std::string) in-place with zero heap allocation.
+ *   2. Non-blocking H.264 video tee (VideoPlayerStub::PushData / Play / Pause / Stop):
+ *      Calls the real Cinemo VideoPlayerStub FIRST (zero CID latency), then
+ *      non-blockingly tees the Annex-B H.264 stream into waze-on-cluster's FIFO
+ *      (/run/waze-on-cluster/alt.h264) with SPS/PPS caching and IDR resync so
+ *      the cluster map can display the cropped CarLife navigation map.
  *
  * Safety invariants:
  *   - Only activates when /proc/self/exe matches WOC_CARLIFE_BIN (default
  *     /usr/bin/carlife), so child processes inheriting LD_PRELOAD do nothing.
- *   - Strictly validates the libstdc++ CXX11 std::string at md+0x38: must be
- *     NUL-terminated, heap-allocated, and match "<cover_dir>/albumart*.<ext>".
- *     On any mismatch (e.g. a future firmware with a different layout), the
- *     call is forwarded completely untouched.
- *   - Rewrites albumArt in-place to "<cover_dir>/c_a.<ext>" or
- *     "<cover_dir>/c_b.<ext>", which is always strictly shorter than
- *     "albumart<N>.<ext>", so no heap allocation or C++ allocator call is
- *     ever needed.
- *   - All file I/O is non-blocking/bounded (2 MiB cap), atomic write+rename,
- *     0644 mode so MAPP/HMI can always read the cover.
+ *   - Validates mapped memory via msync(MS_ASYNC) and strict path prefix before
+ *     touching md+0x38; any mismatch forwards completely untouched.
+ *   - All FIFO I/O is O_NONBLOCK | O_CLOEXEC, SIGPIPE-safe, and drops frames on
+ *     backpressure (never blocks CLSVideoChannel or triggers WatchdogSec=30).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define DEFAULT_CARLIFE_BIN "/usr/bin/carlife"
 #define DEFAULT_COVER_DIR   "/var/cache/projectedmodes/carlife"
+#define DEFAULT_VIDEO_FIFO  "/run/waze-on-cluster/alt.h264"
 #define METADATA_ALBUMART_OFF 0x38
 #define MAX_PATH_LEN 512
 #define MAX_COVER_BYTES (2u * 1024u * 1024u)
+#define MAX_VIDEO_PKT   (2u * 1024u * 1024u)
+#define MAX_PARAM_NAL   512u
 #define IO_CHUNK 8192
 
 /* GCC 5+ libstdc++ CXX11 std::basic_string<char> layout on x86-64 (32 bytes). */
@@ -65,6 +55,7 @@ struct cxx11_string {
 };
 
 static volatile int g_lock = 0;
+static volatile int g_video_lock = 0;
 #ifndef WOC_COVERFIX_TEST
 static int g_active = 0;
 #endif
@@ -75,19 +66,44 @@ static uint64_t g_last_h1 = 0;
 static uint64_t g_last_h2 = 0;
 static char g_last_ext[8] = {0};
 
-static inline void spin_lock(void) {
-    while (__sync_lock_test_and_set(&g_lock, 1)) {
-        /* brief spin; critical section is <1 ms and carlife media is single-threaded */
+/* Video tee state (protected by g_video_lock). */
+static int g_fifo_fd = -1;
+static int g_video_synced = 0;
+static int64_t g_last_open_ms = -10000;
+static unsigned char g_sps[MAX_PARAM_NAL];
+static size_t g_sps_len = 0;
+static unsigned char g_pps[MAX_PARAM_NAL];
+static size_t g_pps_len = 0;
+
+static inline void spin_lock(volatile int *lk) {
+    while (__sync_lock_test_and_set(lk, 1)) {
+        /* brief spin; critical section is short and single-threaded per channel */
     }
 }
 
-static inline void spin_unlock(void) {
-    __sync_lock_release(&g_lock);
+static inline void spin_unlock(volatile int *lk) {
+    __sync_lock_release(lk);
+}
+
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static const char *cover_dir(void) {
     const char *env = getenv("WOC_CARLIFE_COVER_DIR");
     return (env && env[0] == '/') ? env : DEFAULT_COVER_DIR;
+}
+
+static const char *video_fifo_path(void) {
+    const char *env = getenv("WOC_CARLIFE_FIFO");
+    return (env && env[0] == '/') ? env : DEFAULT_VIDEO_FIFO;
+}
+
+static int video_tee_enabled(void) {
+    const char *env = getenv("WOC_CARLIFE_VIDEO");
+    return !(env && env[0] == '0' && env[1] == '\0');
 }
 
 #ifndef WOC_COVERFIX_TEST
@@ -123,6 +139,8 @@ static int is_target_process(void) {
     return strcmp(exe, want) == 0;
 }
 #endif
+
+/* ---- 1. Album-art deduplication ----------------------------------------- */
 
 /* Validates that `ext` is a short lowercase ASCII image extension (jpg/jpeg/png). */
 static int valid_ext(const char *ext) {
@@ -256,10 +274,10 @@ static int is_mapped_range(const void *ptr, size_t len) {
  * Returns 1 if rewritten, 0 if left untouched. */
 #ifdef WOC_COVERFIX_TEST
 void carlife_coverfix_reset_for_test(void) {
-    spin_lock();
+    spin_lock(&g_lock);
     reset_state_locked();
     g_slot = 0;
-    spin_unlock();
+    spin_unlock(&g_lock);
 }
 int carlife_coverfix_rewrite_md(void *md)
 #else
@@ -273,9 +291,9 @@ static int carlife_coverfix_rewrite_md(void *md)
     if (s->data[s->len] != '\0') return 0;
 
     if (s->len == 0) {
-        spin_lock();
+        spin_lock(&g_lock);
         reset_state_locked();
-        spin_unlock();
+        spin_unlock(&g_lock);
         return 0;
     }
 
@@ -304,7 +322,7 @@ static int carlife_coverfix_rewrite_md(void *md)
     char dst_path[MAX_PATH_LEN];
     int rewritten = 0;
 
-    spin_lock();
+    spin_lock(&g_lock);
     int same = g_have_cover &&
                sz == g_last_size &&
                h1 == g_last_h1 &&
@@ -329,17 +347,194 @@ static int carlife_coverfix_rewrite_md(void *md)
             rewritten = 1;
         }
     }
-    spin_unlock();
+    spin_unlock(&g_lock);
     return rewritten;
 }
+
+/* ---- 2. Non-blocking H.264 video tee ------------------------------------ */
+
+/* Finds the next Annex-B start code (00 00 01 or 00 00 00 01) at or after
+ * `from`. Returns its offset and writes its length (3 or 4) to *sc_len, or
+ * returns `len` if none is found. */
+static size_t find_start_code(const unsigned char *buf, size_t len, size_t from, size_t *sc_len) {
+    size_t i = from;
+    while (i + 3 <= len) {
+        if (buf[i] == 0 && buf[i + 1] == 0) {
+            if (buf[i + 2] == 1) {
+                *sc_len = 3;
+                return i;
+            }
+            if (i + 4 <= len && buf[i + 2] == 0 && buf[i + 3] == 1) {
+                *sc_len = 4;
+                return i;
+            }
+        }
+        i++;
+    }
+    *sc_len = 0;
+    return len;
+}
+
+static void cache_nal(unsigned char *dst, size_t *dst_len, const unsigned char *nal, size_t nal_len) {
+    if (nal_len == 0 || nal_len + 4 > MAX_PARAM_NAL) return;
+    dst[0] = 0; dst[1] = 0; dst[2] = 0; dst[3] = 1;
+    memcpy(dst + 4, nal, nal_len);
+    *dst_len = nal_len + 4;
+}
+
+/* Scans Annex-B NAL units in `buf`, caching latest SPS(7) and PPS(8) and
+ * reporting whether this packet contains SPS, PPS, and/or IDR(5). */
+static void scan_h264_nals(const unsigned char *buf, size_t len, int *has_sps, int *has_pps, int *has_idr) {
+    *has_sps = 0;
+    *has_pps = 0;
+    *has_idr = 0;
+    size_t sc_len = 0;
+    size_t pos = find_start_code(buf, len, 0, &sc_len);
+    while (pos < len) {
+        size_t nal_start = pos + sc_len;
+        size_t next_sc_len = 0;
+        size_t next_pos = find_start_code(buf, len, nal_start, &next_sc_len);
+        if (nal_start < next_pos) {
+            unsigned char ntype = buf[nal_start] & 0x1fu;
+            size_t nal_len = next_pos - nal_start;
+            if (ntype == 7) {
+                cache_nal(g_sps, &g_sps_len, buf + nal_start, nal_len);
+                *has_sps = 1;
+            } else if (ntype == 8) {
+                cache_nal(g_pps, &g_pps_len, buf + nal_start, nal_len);
+                *has_pps = 1;
+            } else if (ntype == 5) {
+                *has_idr = 1;
+            }
+        }
+        pos = next_pos;
+        sc_len = next_sc_len;
+    }
+}
+
+/* Non-blocking write of a whole buffer. Returns 0 on full write, 1 on EAGAIN /
+ * partial write (drop & resync), -1 on broken pipe / fatal fd error. */
+static int write_nonblock(int fd, const unsigned char *buf, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, buf + off, len - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return 1;
+            return -1;
+        }
+        if (w == 0) return 1;
+        off += (size_t)w;
+    }
+    return 0;
+}
+
+static void video_tee_close_locked(int clear_params) {
+    if (g_fifo_fd >= 0) {
+        close(g_fifo_fd);
+        g_fifo_fd = -1;
+    }
+    g_video_synced = 0;
+    if (clear_params) {
+        g_sps_len = 0;
+        g_pps_len = 0;
+    }
+}
+
+#ifdef WOC_COVERFIX_TEST
+void carlife_video_tee_reset(int clear_params) {
+    spin_lock(&g_video_lock);
+    video_tee_close_locked(clear_params);
+    g_last_open_ms = -10000;
+    spin_unlock(&g_video_lock);
+}
+int carlife_video_tee_push(const void *data, unsigned int len)
+#else
+static void video_tee_reset(int clear_params) {
+    spin_lock(&g_video_lock);
+    video_tee_close_locked(clear_params);
+    spin_unlock(&g_video_lock);
+}
+static int carlife_video_tee_push(const void *data, unsigned int len)
+#endif
+{
+    if (!data || len == 0 || len > MAX_VIDEO_PKT || !video_tee_enabled()) return 0;
+
+    const unsigned char *buf = (const unsigned char *)data;
+    int wrote = 0;
+
+    spin_lock(&g_video_lock);
+
+    int has_sps = 0, has_pps = 0, has_idr = 0;
+    scan_h264_nals(buf, (size_t)len, &has_sps, &has_pps, &has_idr);
+
+    if (g_fifo_fd < 0) {
+        int64_t now = mono_ms();
+        if (now - g_last_open_ms < 1000) {
+            spin_unlock(&g_video_lock);
+            return 0;
+        }
+        g_last_open_ms = now;
+        g_fifo_fd = open(video_fifo_path(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        if (g_fifo_fd < 0) {
+            spin_unlock(&g_video_lock);
+            return 0;
+        }
+        g_video_synced = 0;
+    }
+
+    if (!g_video_synced) {
+        if (!has_idr) {
+            spin_unlock(&g_video_lock);
+            return 0;
+        }
+        if (!has_sps && g_sps_len > 0) {
+            int rc = write_nonblock(g_fifo_fd, g_sps, g_sps_len);
+            if (rc != 0) {
+                if (rc < 0) video_tee_close_locked(0);
+                spin_unlock(&g_video_lock);
+                return 0;
+            }
+        }
+        if (!has_pps && g_pps_len > 0) {
+            int rc = write_nonblock(g_fifo_fd, g_pps, g_pps_len);
+            if (rc != 0) {
+                if (rc < 0) video_tee_close_locked(0);
+                spin_unlock(&g_video_lock);
+                return 0;
+            }
+        }
+    }
+
+    int rc = write_nonblock(g_fifo_fd, buf, (size_t)len);
+    if (rc == 0) {
+        g_video_synced = 1;
+        wrote = 1;
+    } else if (rc < 0) {
+        video_tee_close_locked(0);
+    } else {
+        g_video_synced = 0;
+    }
+
+    spin_unlock(&g_video_lock);
+    return wrote;
+}
+
+/* ---- 3. Exported LD_PRELOAD interposers --------------------------------- */
 
 #ifndef WOC_COVERFIX_TEST
 
 typedef void (*fn_meta1_t)(void *self, void *md);
 typedef void (*fn_meta2_t)(void *self, void *client_id, void *md);
+typedef void (*fn_push_t)(void *self, const void *data, unsigned int len, unsigned int pts);
+typedef void (*fn_void_t)(void *self);
 
 static fn_meta1_t real_meta1 = NULL;
 static fn_meta2_t real_meta2 = NULL;
+static fn_push_t  real_push_data = NULL;
+static fn_void_t  real_play = NULL;
+static fn_void_t  real_pause = NULL;
+static fn_void_t  real_stop = NULL;
 
 static const char SYM_META1[] =
     "_ZN2v12de3bmw12infotainment3a4a12baiducarlife9carlifemp20CarLifeMpStubDefault"
@@ -348,18 +543,31 @@ static const char SYM_META2[] =
     "_ZN2v12de3bmw12infotainment3a4a12baiducarlife9carlifemp20CarLifeMpStubDefault"
     "31setCurrentItemMetadataAttributeESt10shared_ptrIN9CommonAPI8ClientIdEE"
     "NS4_14carlifemptypes13CarLifeMpType8MetaDataE";
+static const char SYM_PUSH[]  = "_ZN15VideoPlayerStub8PushDataEPKvjj";
+static const char SYM_PLAY[]  = "_ZN15VideoPlayerStub4PlayEv";
+static const char SYM_PAUSE[] = "_ZN15VideoPlayerStub5PauseEv";
+static const char SYM_STOP[]  = "_ZN15VideoPlayerStub4StopEv";
 
 static void resolve_syms(void) {
-    if (!real_meta1) real_meta1 = (fn_meta1_t)dlsym(RTLD_NEXT, SYM_META1);
-    if (!real_meta2) real_meta2 = (fn_meta2_t)dlsym(RTLD_NEXT, SYM_META2);
+    if (!real_meta1)     real_meta1     = (fn_meta1_t)dlsym(RTLD_NEXT, SYM_META1);
+    if (!real_meta2)     real_meta2     = (fn_meta2_t)dlsym(RTLD_NEXT, SYM_META2);
+    if (!real_push_data) real_push_data = (fn_push_t)dlsym(RTLD_NEXT, SYM_PUSH);
+    if (!real_play)      real_play      = (fn_void_t)dlsym(RTLD_NEXT, SYM_PLAY);
+    if (!real_pause)     real_pause     = (fn_void_t)dlsym(RTLD_NEXT, SYM_PAUSE);
+    if (!real_stop)      real_stop      = (fn_void_t)dlsym(RTLD_NEXT, SYM_STOP);
 }
 
 __attribute__((constructor))
 static void coverfix_init(void) {
     if (!is_target_process()) return;
+    /* Ensure writing to a restarting FIFO reader can never raise fatal SIGPIPE. */
+    struct sigaction sa;
+    if (sigaction(SIGPIPE, NULL, &sa) == 0 && sa.sa_handler == SIG_DFL) {
+        signal(SIGPIPE, SIG_IGN);
+    }
     resolve_syms();
-    if (!real_meta1) {
-        write_result(0, "symbol setCurrentItemMetadataAttribute not found");
+    if (!real_meta1 && !real_push_data) {
+        write_result(0, "neither metadata nor video symbols found");
         return;
     }
     g_active = 1;
@@ -380,6 +588,38 @@ void _ZN2v12de3bmw12infotainment3a4a12baiducarlife9carlifemp20CarLifeMpStubDefau
     if (!real_meta2) resolve_syms();
     if (g_active) carlife_coverfix_rewrite_md(md);
     if (real_meta2) real_meta2(self, client_id, md);
+}
+
+__attribute__((visibility("default")))
+void _ZN15VideoPlayerStub8PushDataEPKvjj(void *self, const void *data, unsigned int len, unsigned int pts) {
+    if (!real_push_data) resolve_syms();
+    if (real_push_data) real_push_data(self, data, len, pts);
+    if (g_active) (void)carlife_video_tee_push(data, len);
+}
+
+__attribute__((visibility("default")))
+void _ZN15VideoPlayerStub4PlayEv(void *self) {
+    if (!real_play) resolve_syms();
+    if (real_play) real_play(self);
+    if (g_active) {
+        spin_lock(&g_video_lock);
+        g_video_synced = 0;
+        spin_unlock(&g_video_lock);
+    }
+}
+
+__attribute__((visibility("default")))
+void _ZN15VideoPlayerStub5PauseEv(void *self) {
+    if (!real_pause) resolve_syms();
+    if (real_pause) real_pause(self);
+    if (g_active) video_tee_reset(0);
+}
+
+__attribute__((visibility("default")))
+void _ZN15VideoPlayerStub4StopEv(void *self) {
+    if (!real_stop) resolve_syms();
+    if (real_stop) real_stop(self);
+    if (g_active) video_tee_reset(1);
 }
 
 #endif /* WOC_COVERFIX_TEST */

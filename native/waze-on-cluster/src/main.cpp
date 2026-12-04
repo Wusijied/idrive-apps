@@ -248,6 +248,10 @@ int serve(Config cfg)
     }
     if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
         log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (!cfg.str("carlife_src_crop").empty()) {
+        if (const char *why = add_source_crop(cfg.str("carlife_src_crop"), &vc.src_crop))
+            log_warn("carlife_src_crop = %s is ignored: %s", cfg.str("carlife_src_crop").c_str(), why);
+    }
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -372,7 +376,7 @@ int serve(Config cfg)
     Picture last_picture = Picture::None;
     AltScreen::State alt_state = AltScreen::Unknown;
     int64_t alt_read_ms = 0, next_hud_sample_ms = 0;
-    bool sample_hud = false, hud_selected = false;
+    bool sample_hud = false, hud_selected = false, was_hud_stream_active = false;
     bool hud_disconnect_published = false;
     int hud_sample_log = 0;   /* 0: none yet, 1: ok, -1: failed */
     struct stat map_stamp = {};
@@ -435,18 +439,20 @@ int serve(Config cfg)
             else
                 feed.offer(&frame, id, now);
         }
-        if (now - alt_read_ms >= 1000) {
+        const bool poll_alt = (now - alt_read_ms >= 1000);
+        if (poll_alt) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;
             if (s != alt_state)
                 log_info("CarPlay's alternate-screen connection: %s",
                          s == AltScreen::Connected ? "connected" : s == AltScreen::Absent ? "absent" : "not readable");
             alt_state = s;
-            if (s == AltScreen::Connected)
-                hud_disconnect_published = false;
-            else if (s == AltScreen::Absent && !hud_disconnect_published && hud_sample_size && oap_gid != (gid_t)-1)
-                hud_disconnect_published = save_hud_sample({}, oap_gid, (uint64_t)now);
-            sample_hud = false;
-            if (hud_sample_size && oap_gid != (gid_t)-1 && alt_state == AltScreen::Connected) {
+            alt_read_ms = now;
+        }
+        const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
+        const bool hud_stream_active = (alt_state == AltScreen::Connected || live);
+        if (hud_stream_active) {
+            hud_disconnect_published = false;
+            if (hud_sample_size && oap_gid != (gid_t)-1 && (poll_alt || !was_hud_stream_active)) {
                 struct stat stamp;
                 if (stat(map_state_path.c_str(), &stamp) == 0) {
                     if (stamp.st_dev != map_stamp.st_dev || stamp.st_ino != map_stamp.st_ino ||
@@ -457,11 +463,15 @@ int serve(Config cfg)
                     sample_hud = hud_selected;
                 } else {
                     map_stamp = {};
+                    sample_hud = false;
                 }
             }
-            alt_read_ms = now;
+        } else {
+            sample_hud = false;
+            if (alt_state == AltScreen::Absent && !hud_disconnect_published && hud_sample_size && oap_gid != (gid_t)-1)
+                hud_disconnect_published = save_hud_sample({}, oap_gid, (uint64_t)now);
         }
-        const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
+        was_hud_stream_active = hud_stream_active;
         const VideoProducer::StreamState st = producer.update_live(live, now);
         const bool map_wants_frames = feed.wants_frames();
         producer.set_pictures(map_wants_frames || sample_hud);
@@ -639,6 +649,7 @@ void define_keys(Config *cfg)
     cfg->define("drm_device", "/dev/dri/renderD128");
     cfg->define("tex_size", "1088x480");
     cfg->define("src_crop", "");
+    cfg->define("carlife_src_crop", "");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");
     cfg->define("dirty_settle_ms", "1000");

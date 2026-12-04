@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-CarLife 音乐封面去重防闪烁：播放歌词更新但封面图内容相同时复用同一槽位路径，避免仪表封面随歌词反复闪烁；沿用 CarPlay/Android Auto 同级内存注入、recmgr 白名单与启动试用期回滚保护。
+CarLife 仪表地图投屏与封面防闪烁：通过同一 `LD_PRELOAD` 内存库非阻塞旁路 CarLife 主屏 H.264 视频流至仪表解码管线，新增独立 `carlife_src_crop`（默认裁分屏右侧地图区，支持分屏左/右与全屏预设且不干扰 Android Auto 裁剪）；同时去重 CarLife 音乐封面路径，解决歌词更新导致的仪表封面闪烁。沿用 CarPlay/Android Auto 同级 `recmgr` 白名单与启动试用期/崩溃回滚保护。
 
 CarLife 的 DLT 导航诊断只留带载荷的转向和电子眼行，略去 1Hz 转发包装，保留时长从约 1 分钟拉长到约 6 分钟，更容易抓到电子眼与限速。
 

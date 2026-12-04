@@ -99,6 +99,27 @@ int main()
     expect(!rr.restart(false), "a picture that fits");
     expect(rr.restart(true), "then a size change restarts again (android auto, carplay, android auto)");
 
+    /* Multiple rules: Android Auto (1280x720) + CarLife (1920x720), while
+     * CarPlay (1088x480) passes through untouched. */
+    SourceCrop multi;
+    expect(parse_source_crop("1280x720:0,0,1280,564", &multi) == nullptr, "multi: base AA rule");
+    expect(woc::add_source_crop("1920x720:796,24,1076,536", &multi) == nullptr, "multi: add CarLife rule");
+    expect(multi.count == 2 && multi.applies(1280, 720) && multi.applies(1920, 720) && !multi.applies(1088, 480),
+           "multi: applies to both AA and CarLife only");
+    Pic m_aa = {0, 0, 1280, 720}, m_cl = {0, 0, 1920, 720}, m_cp = {0, 0, 1088, 480};
+    expect(crop_picture(multi, &m_aa.x, &m_aa.y, &m_aa.w, &m_aa.h) && m_aa.w == 1280 && m_aa.h == 564, "multi: crops AA");
+    expect(crop_picture(multi, &m_cl.x, &m_cl.y, &m_cl.w, &m_cl.h) && m_cl.x == 796 && m_cl.y == 24 && m_cl.w == 1076 && m_cl.h == 536,
+           "multi: crops CarLife map-on-right");
+    expect(!crop_picture(multi, &m_cp.x, &m_cp.y, &m_cp.w, &m_cp.h) && m_cp.w == 1088 && m_cp.h == 480, "multi: leaves CarPlay whole");
+    expect(!rect_needs_reset(multi, 1076, 536, 1920, 720), "multi: CarLife rect fits VPP");
+    expect(rect_needs_reset(multi, 1076, 536, 1280, 720), "multi: AA after CarLife resets VPP");
+    /* Semicolon-separated list + duplicate rejection. */
+    SourceCrop semi;
+    expect(parse_source_crop("1280x720:0,0,1280,564; 1920x720:216,24,1076,536", &semi) == nullptr && semi.count == 2,
+           "semicolon-separated rules parse");
+    expect(parse_source_crop("1920x720:796,24,1076,536;1920x720:216,24,1076,536", &semi) != nullptr && !semi.enabled(),
+           "duplicate sequence size rejected");
+
     if (failures)
         return 1;
     printf("source_crop_test: ok\n");

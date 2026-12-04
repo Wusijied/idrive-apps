@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /* Host unit test for preload/carlife_coverfix.c (compiled with -DWOC_COVERFIX_TEST). */
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -159,6 +160,62 @@ int main(void) {
     md.albumArt.u.cap = 64;
     assert(carlife_coverfix_rewrite_md(&md) == 0);
     printf("ok   unmapped garbage pointer safely ignored without fault\n");
+
+    /* 8. H.264 video tee: SPS/PPS caching, IDR resync, P-frame pass-through,
+     *    Stop reset, and WOC_CARLIFE_VIDEO=0 disable switch. */
+    extern void carlife_video_tee_reset(int clear_params);
+    extern int carlife_video_tee_push(const void *data, unsigned int len);
+
+    char fifo_path[256];
+    snprintf(fifo_path, sizeof(fifo_path), "%s/alt.h264", dir);
+    assert(mkfifo(fifo_path, 0644) == 0);
+    int rfd = open(fifo_path, O_RDWR | O_NONBLOCK);
+    assert(rfd >= 0);
+    assert(setenv("WOC_CARLIFE_FIFO", fifo_path, 1) == 0);
+    assert(unsetenv("WOC_CARLIFE_VIDEO") == 0);
+    carlife_video_tee_reset(1);
+
+    const unsigned char pkt_sps_pps[] = {
+        0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x28, /* SPS (type 7) */
+        0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80  /* PPS (type 8) */
+    };
+    const unsigned char pkt_pframe[] = {
+        0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x01, 0x02  /* non-IDR (type 1) */
+    };
+    const unsigned char pkt_idr[] = {
+        0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00  /* IDR (type 5) */
+    };
+
+    /* Before first IDR: SPS/PPS cached, non-IDR dropped (not written). */
+    assert(carlife_video_tee_push(pkt_sps_pps, sizeof(pkt_sps_pps)) == 0);
+    assert(carlife_video_tee_push(pkt_pframe, sizeof(pkt_pframe)) == 0);
+    unsigned char vbuf[256];
+    assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
+    /* IDR arrives without inline SPS/PPS -> cached SPS+PPS prepended + IDR written! */
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 1);
+    ssize_t vr = read(rfd, vbuf, sizeof(vbuf));
+    assert(vr == (ssize_t)(sizeof(pkt_sps_pps) + sizeof(pkt_idr)));
+    assert(memcmp(vbuf, pkt_sps_pps, sizeof(pkt_sps_pps)) == 0);
+    assert(memcmp(vbuf + sizeof(pkt_sps_pps), pkt_idr, sizeof(pkt_idr)) == 0);
+
+    /* Now synced -> subsequent P-frame passes through directly. */
+    assert(carlife_video_tee_push(pkt_pframe, sizeof(pkt_pframe)) == 1);
+    vr = read(rfd, vbuf, sizeof(vbuf));
+    assert(vr == (ssize_t)sizeof(pkt_pframe) && memcmp(vbuf, pkt_pframe, sizeof(pkt_pframe)) == 0);
+
+    /* Stop resets sync -> next P-frame dropped until IDR. */
+    carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_pframe, sizeof(pkt_pframe)) == 0);
+    assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
+    /* WOC_CARLIFE_VIDEO=0 disables video tee completely. */
+    assert(setenv("WOC_CARLIFE_VIDEO", "0", 1) == 0);
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
+    carlife_video_tee_reset(1);
+    close(rfd);
+    unlink(fifo_path);
+    printf("ok   video tee: SPS/PPS cache, IDR resync, P-frame pass-through, Stop reset\n");
 
     unlink(p1); unlink(p2); unlink(p3); unlink(p4); unlink(pa); unlink(pb);
     rmdir(dir);
