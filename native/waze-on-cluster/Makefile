@@ -51,7 +51,7 @@ VERSION := $(shell sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' component.json)
 
 # The capture, decode and map feed (own files), the kit's atlas, packing and
 # geometry, and the shared renderer's client.
-WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.cpp src/alt_screen.cpp src/map_feed.cpp src/map_feeds.cpp src/atlas_scale.cpp src/control.cpp src/h264_source.cpp \
+WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/carlife_sampler.cpp src/freeze_watch.cpp src/alt_screen.cpp src/map_feed.cpp src/map_feeds.cpp src/atlas_scale.cpp src/control.cpp src/h264_source.cpp \
           src/guide_setting.cpp src/map_state.cpp src/opt_in.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
           src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
@@ -67,7 +67,7 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
-		$(BUILD)/host/picture_pace_test $(BUILD)/host/carlife_coverfix_test
+		$(BUILD)/host/picture_pace_test $(BUILD)/host/carlife_coverfix_test $(BUILD)/host/carlife_sampler_test
 # The control socket (accept4) and the producer (pipe2) are Linux's: built and run on Linux only
 # (make test-x86).
 LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test)
@@ -151,7 +151,7 @@ $(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/s
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(DEC_SRC) -lpthread
 
 # The producer's picture pace against the fake MSDK, over its UDP source and FIFO.
-VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
+VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/carlife_sampler.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
          src/rtp_h264.cpp src/framing_probe.cpp src/sps_info.cpp src/stream_health.cpp src/freeze_watch.cpp \
          src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
 $(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.h $(KIT)/yuv_atlas.h $(KIT)/frame_clock.h
@@ -367,3 +367,7 @@ $(BUILD)/host/atlas_scale_test: test/atlas_scale_test.cpp src/atlas_scale.cpp sr
 $(BUILD)/host/carlife_coverfix_test: test/carlife_coverfix_test.c preload/carlife_coverfix.c
 	mkdir -p $(@D)
 	cc -std=gnu99 -O2 -g -Wall -Wextra -Werror -DWOC_COVERFIX_TEST -o $@ test/carlife_coverfix_test.c preload/carlife_coverfix.c
+
+$(BUILD)/host/carlife_sampler_test: test/carlife_sampler_test.cpp src/carlife_sampler.cpp src/carlife_sampler.h src/nal_reader.cpp src/nal_reader.h src/bit_reader.h $(CR)/src/log.cpp
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/carlife_sampler_test.cpp src/carlife_sampler.cpp src/nal_reader.cpp $(CR)/src/log.cpp -lpthread

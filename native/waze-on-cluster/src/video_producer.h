@@ -69,6 +69,7 @@
 
 #include "avb_source.h"
 #include "backlog.h"
+#include "carlife_sampler.h"
 #include "decoder_msdk.h"
 #include "freeze_watch.h"
 #include "frame_clock.h"
@@ -90,6 +91,7 @@ using crk::Spread;
 
 struct VideoConfig {
     std::string fifo_path;          /* the H.264 FIFO the sink patch points at (file:// mode) */
+    std::string carlife_sample_path; /* optional periodic keyframe dump for CarLife FIFO (empty disables) */
     std::string carplay_group;      /* group that may write the FIFO (carplay's) */
     uint16_t udp_port = 0;          /* local UDP sink port (udp:// mode); 0 disables */
     std::string avb_stream;         /* media-bus stream to join (avb mode); empty disables */
@@ -280,6 +282,7 @@ private:
     H264Source source_;
     UdpSource udp_source_;
     AvbSource avb_source_;
+    CarlifeSampler carlife_sampler_;
     FramingProbe probe_;
     RtpH264 rtp_;
     RtpH264::Sink rtp_sink_;   /* built once, so a packet allocates nothing */

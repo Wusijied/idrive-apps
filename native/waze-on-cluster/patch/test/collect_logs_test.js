@@ -431,6 +431,18 @@ var lx = require(path.join(CUR, 'logs_extra.js'));
     var listing = cp.execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).trim().split('\n').map(function (l) { return l.replace(/^[^/]*\/?/, ''); }).filter(Boolean);
     assert.deepStrictEqual(listing, ['left-out.txt'], listing.join(' '));
     console.log('ok   a scrub out of time or missing: the archive holds only what was scrubbed, and says what is left out');
+
+    /* CarLife keyframe sample in /run is bundled verbatim (binary-safe, unscrubbed) when present */
+    var sampleBytes = Buffer.from([0, 0, 0, 1, 0x67, 0x42, 0xe0, 0x1f, 0, 0, 0, 1, 0x65, 0x88]);
+    put('run/waze-on-cluster/carlife-samples.h264', sampleBytes);
+    var outSample = path.join(dir, 'out-sample');
+    fs.mkdirSync(outSample);
+    var sampleArchive = cp.execFileSync('sh', [SCRIPT, '-o', outSample], { env: Object.assign({}, ENV, { WOC_LOGS_ROOT: R,
+        WOC_LOGS_SNAPSHOT: path.join(dir, 'no-snapshot') }), encoding: 'utf8' }).trim();
+    cp.execFileSync('tar', ['-xzf', sampleArchive, '-C', outSample]);
+    var sampleDir = path.join(outSample, path.basename(sampleArchive).replace(/\.tar\.gz$/, ''));
+    assert.deepStrictEqual(fs.readFileSync(path.join(sampleDir, 'carlife-samples.h264')), sampleBytes);
+    console.log('ok   carlife-samples.h264 in /run is bundled verbatim into the archive');
 })();
 
 try { fs.rmSync ? fs.rmSync(dir, { recursive: true, force: true }) : null; } catch (e) { /* left in tmp */ }

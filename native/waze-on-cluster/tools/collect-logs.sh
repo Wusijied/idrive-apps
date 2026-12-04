@@ -158,6 +158,10 @@ if [ -f "$HERE/logs_extra.js" ]; then
     "$NODE" "$HERE/logs_extra.js" incidents "$DIR" > /dev/null 2>&1
     "$NODE" "$HERE/logs_extra.js" scrub "$DIR" "$STAGE/$NAME" > /dev/null 2>&1 ||
         echo "the scrub failed; what it had not written is left out" >> "$STAGE/$NAME/left-out.txt"
+    SAMPLES="$ROOT/run/waze-on-cluster/carlife-samples.h264"
+    if [ -f "$SAMPLES" ] && [ ! -L "$SAMPLES" ]; then
+        cat "$SAMPLES" > "$STAGE/$NAME/carlife-samples.h264" 2>/dev/null || rm -f "$STAGE/$NAME/carlife-samples.h264"
+    fi
 else
     echo "no scrubber; everything is left out" > "$STAGE/$NAME/left-out.txt"
 fi

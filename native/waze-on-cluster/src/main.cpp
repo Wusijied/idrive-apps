@@ -234,6 +234,7 @@ int serve(Config cfg)
     load_features(&cfg, cfg.str("features_file"));
     VideoConfig vc;
     vc.fifo_path = cfg.str("fifo_path");
+    vc.carlife_sample_path = cfg.str("carlife_sample_path");
     vc.carplay_group = cfg.str("carplay_group");
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
@@ -643,6 +644,7 @@ int bench_pack(const Config &cfg, const char *path)
 void define_keys(Config *cfg)
 {
     cfg->define("fifo_path", "/run/waze-on-cluster/alt.h264");
+    cfg->define("carlife_sample_path", "/run/waze-on-cluster/carlife-samples.h264");
     cfg->define("carplay_group", "video");
     cfg->define("udp_port", "20557");
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
