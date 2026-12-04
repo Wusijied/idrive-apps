@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+新增 CarLife 关键帧自动采样：CarLife 出流后每 5 秒抓 1 帧完整 1920×720 关键帧，上限 5 分钟 / 60 帧 / 10 MB，存放在内存盘 `/run/waze-on-cluster/carlife-samples.h264`；保存日志时原样打进 `woc-logs-*.tar.gz`，便于离线分析裁切区域。这些帧是未脱敏的主屏画面（含地图与位置），分享日志包前请留意；`carlife_sample_path` 留空即关闭采样。
+
 ## 0.14.34
 
 CarLife 仪表投屏改为免重启实时开关：通过 `patchd` 读写状态标志文件，由 OAP 应用内的 CarLife 分区一键开启/关闭（封面防闪烁保持常开）；同步将默认 `carlife_src_crop` 修正为等比 `1076×476`，并修复多规则裁剪日志打印。
