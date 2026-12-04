@@ -19,6 +19,16 @@ var fakeLib = path.join(tmp, 'libcarlife_coverfix.so');
 var fakePasswd = path.join(tmp, 'passwd');
 var fakeSystemctl = path.join(tmp, 'systemctl');
 var fakeCmdline = path.join(tmp, 'cmdline');
+var recmgrConf = path.join(tmp, 'recmgr-restartlist.conf');
+var procStat = path.join(tmp, 'proc_stat');
+var bootIdFile = path.join(tmp, 'boot_id');
+
+/* recmgr considers carlife loaded this boot when its entry is in both sections
+ * of the restart list and the file is older than the boot. Keep the boot time
+ * (btime) well after the list's mtime so recmgrLoadedOrSeen('carlife') is
+ * true for the arming scenarios; the deferred scenario makes it newer. */
+var WALL0 = Date.UTC(2026, 12 - 1, 4, 8, 0, 0);
+var BOOT_SEC = Math.floor(WALL0 / 1000) - 5;
 
 fs.mkdirSync(stateDir, 0o755);
 fs.mkdirSync(shmDir, 0o755);
@@ -32,6 +42,10 @@ fs.writeFileSync(fakeSystemctl,
     'echo "User=cia_13005"\n',
     { mode: 0o755 });
 fs.writeFileSync(fakeCmdline, 'BOOT_IMAGE=/boot/vmlinuz hwvariant=HIGHF root=/dev/sda1\n');
+fs.writeFileSync(recmgrConf, '[Whitelist]\ncarlife\ncarplay\n[WhitelistExitSuccess]\ncarlife\ncarplay\n');
+fs.writeFileSync(procStat, 'cpu  1 2 3 4\nbtime ' + BOOT_SEC + '\n');
+fs.writeFileSync(bootIdFile, 'boot-1111\n');
+fs.utimesSync(recmgrConf, BOOT_SEC - 3600, BOOT_SEC - 3600);
 
 process.env.WOC_STATE_DIR = stateDir;
 process.env.WOC_PRELOAD_DIR = runDir;
@@ -43,6 +57,11 @@ process.env.WOC_SIN_DIR = sinDir;
 process.env.WOC_PATCH_SOCK = path.join(shmDir, 'patch.sock');
 process.env.WOC_CMDLINE = fakeCmdline;
 process.env.WOC_RECOVERY_HEALTHY_MS = '50';
+process.env.WOC_RECMGR_CONF = recmgrConf;
+process.env.WOC_PROC_STAT = procStat;
+process.env.WOC_BOOT_ID = bootIdFile;
+process.env.WOC_RECMGR_AT_BOOT = path.join(tmp, 'no-recmgr-at-boot.json');
+process.env.WOC_RECMGR_SEEN = path.join(tmp, 'no-recmgr-seen.json');
 
 var cf = require('../carlife_coverfix.js');
 var recovery = require('../recovery.js');
@@ -64,7 +83,7 @@ function runTick(rec) {
 
 (async function main() {
     var nowMs = 10000;
-    var wallMs = Date.UTC(2026, 12 - 1, 4, 8, 0, 0);
+    var wallMs = WALL0;
 
     /* 1. First install: ensureRecord creates trial record; startBoot arms env
      *    keeping stock libschedconfig.so.1 and creating result file. */
@@ -87,6 +106,8 @@ function runTick(rec) {
         envText.indexOf('LD_PRELOAD=/usr/lib/libschedconfig.so.1 ' + fakeLib) === 0 &&
         envText.indexOf('WOC_CARLIFE_RESULT=' + cf.RESULT_FILE) >= 0 &&
         envText.indexOf('WOC_CARLIFE_BIN=' + fakeBin) >= 0, envText);
+    ok('env sets the video tee off by default (0.14.32 backstop)',
+        envText.indexOf('WOC_CARLIFE_VIDEO=0') >= 0, envText);
     ok('result file created by arm', fs.existsSync(cf.RESULT_FILE));
 
     /* 2. Healthy run (60 s / 50 ms test window) with matching PID result ->
@@ -184,7 +205,32 @@ function runTick(rec) {
         boot4.action === 'restored' && !fs.existsSync(cf.ENV_FILE) && cf.readRecord().enabled === false,
         JSON.stringify({ boot4: boot4, rec: cf.readRecord() }));
 
-    /* 6. Activate / deactivate lifecycle & absent carlife skip. */
+    /* 6. recmgr-seen gate: on a boot where recmgr has not loaded carlife's
+     *    restart entry (the install boot — list newer than the boot), a fresh
+     *    trial lib is not armed; carlife stays stock and the record stays
+     *    enabled for the next boot. */
+    fs.writeFileSync(fakeLib, 'ELF-coverfix-gate');
+    cf.ensureRecord();
+    fs.utimesSync(recmgrConf, BOOT_SEC + 3600, BOOT_SEC + 3600);
+    var recGate = cf.makeRecovery(recovery.Recovery, {
+        bootId: 'boot-gate',
+        bootStep: true,
+        now: function () { return nowMs; },
+        wall: function () { return wallMs; },
+        bootTime: function () { return wallMs - 5000; },
+        crashKey: function () { return 0; },
+        log: function () {},
+    });
+    var bootGate = await runDecide(recGate);
+    ok('recmgr entry not loaded this boot: deferred, carlife stays stock, record kept',
+        bootGate.action === 'deferred' && !fs.existsSync(cf.ENV_FILE) && cf.readRecord().enabled === true,
+        JSON.stringify({ bootGate: bootGate, rec: cf.readRecord(), env: fs.existsSync(cf.ENV_FILE) }));
+    var actGate = cf.onActivate();
+    ok('onActivate defers while recmgr has not loaded carlife',
+        actGate === 'deferred' && !fs.existsSync(cf.ENV_FILE), actGate);
+    fs.utimesSync(recmgrConf, BOOT_SEC - 3600, BOOT_SEC - 3600);
+
+    /* 7. Activate / deactivate lifecycle & absent carlife skip. */
     fs.writeFileSync(fakeLib, 'ELF-coverfix-v3');
     var act = cf.onActivate();
     ok('onActivate arms new lib without touching carlife', act === 'armed' && fs.existsSync(cf.ENV_FILE), act);

@@ -172,8 +172,6 @@ int main(void) {
     int rfd = open(fifo_path, O_RDWR | O_NONBLOCK);
     assert(rfd >= 0);
     assert(setenv("WOC_CARLIFE_FIFO", fifo_path, 1) == 0);
-    assert(unsetenv("WOC_CARLIFE_VIDEO") == 0);
-    carlife_video_tee_reset(1);
 
     const unsigned char pkt_sps_pps[] = {
         0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x28, /* SPS (type 7) */
@@ -185,11 +183,22 @@ int main(void) {
     const unsigned char pkt_idr[] = {
         0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x00  /* IDR (type 5) */
     };
+    unsigned char vbuf[256];
+
+    /* Default off (0.14.32 backstop): with WOC_CARLIFE_VIDEO unset the tee
+     * writes nothing, not even on an IDR. */
+    assert(unsetenv("WOC_CARLIFE_VIDEO") == 0);
+    carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
+    assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
+    /* Enable the tee for the resync assertions. */
+    assert(setenv("WOC_CARLIFE_VIDEO", "1", 1) == 0);
+    carlife_video_tee_reset(1);
 
     /* Before first IDR: SPS/PPS cached, non-IDR dropped (not written). */
     assert(carlife_video_tee_push(pkt_sps_pps, sizeof(pkt_sps_pps)) == 0);
     assert(carlife_video_tee_push(pkt_pframe, sizeof(pkt_pframe)) == 0);
-    unsigned char vbuf[256];
     assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 
     /* IDR arrives without inline SPS/PPS -> cached SPS+PPS prepended + IDR written! */

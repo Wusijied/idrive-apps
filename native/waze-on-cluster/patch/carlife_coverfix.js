@@ -25,6 +25,7 @@ var crypto = require('crypto');
 
 var headUnit = require('./head_unit.js');
 var boot = require('./boot_id.js');
+var recmgr = require('./recmgr_list.js');
 
 var STATE_DIR = process.env.WOC_STATE_DIR || '/var/opt/waze-on-cluster';
 var RUN_DIR = process.env.WOC_PRELOAD_DIR || '/run/woc-preload';
@@ -36,6 +37,14 @@ var SIN_DIR = process.env.WOC_SIN_DIR || '/var/opt/public/sin';
 var SHM_DIR = path.dirname(process.env.WOC_PATCH_SOCK || '/dev/shm/waze-on-cluster/patch.sock');
 
 var UNIT = 'carlife.service';
+/* recmgr's restart-list name for carlife (component.json "recmgr"). */
+var RECMGR_NAME = 'carlife';
+/* The H.264 video tee to the cluster is off by default in 0.14.32: it is the
+ * change that hung carlife and rebooted the head unit in 0.14.31. The cover-art
+ * fix stays on. Re-enable only once the try-lock build of
+ * libcarlife_coverfix.so is proven on a real car (set WOC_CARLIFE_VIDEO=1 in
+ * the boot service's environment, or flip this). */
+var VIDEO_TEE = process.env.WOC_CARLIFE_VIDEO === '1';
 var RECORD_FILE = path.join(STATE_DIR, 'inmem-carlife.json');
 var STATE_FILE = path.join(STATE_DIR, 'carlife-boot-recovery.json');
 var STATE_LOCK = path.join(SHM_DIR, 'carlife-boot-recovery.json.lock');
@@ -197,7 +206,8 @@ function arm(opts) {
         writeWhole(ENV_FILE,
             'LD_PRELOAD=' + (pre ? pre + ' ' : '') + LIB + '\n' +
             'WOC_CARLIFE_RESULT=' + RESULT_FILE + '\n' +
-            'WOC_CARLIFE_BIN=' + TARGET + '\n',
+            'WOC_CARLIFE_BIN=' + TARGET + '\n' +
+            'WOC_CARLIFE_VIDEO=' + (VIDEO_TEE ? '1' : '0') + '\n',
             0o644, false);
         try { fs.unlinkSync(ARM_ERROR_FILE); } catch (e) {}
         return { armed: true };
@@ -320,6 +330,31 @@ function makeRecovery(RecoveryCtor, opts) {
             cb({ action: 'idle' });
             return;
         }
+        var limit = recoveryMod.THRESHOLD[k] || 1;
+        if (st.prev && st.prev.own && st.fails > 0 && target.crashThreshold) {
+            limit = Math.min(limit, target.crashThreshold);
+        }
+        /* At or over the threshold: restore (turn the patch off), whatever
+         * recmgr has loaded — disarming is always safe. */
+        if (st.fails >= limit) {
+            var savedR = tallied ? this._save(st) : st.read;
+            this._restoreWith(st.fails, savedR, cb, undefined, (st.prev && st.prev.own) ? 'crash' : 'boot');
+            return;
+        }
+        /* recmgr-seen gate: never arm carlife until recmgr has loaded its
+         * restart-list entry this boot. recmgr reads /etc/recmgr-restartlist.conf
+         * only at boot, so on the install boot — the carlife entry just added —
+         * it has no restart record for carlife, and a crash of carlife reset the
+         * head unit (the 0.14.31 incident) instead of being restarted. Leave
+         * carlife stock this boot and decide again at the next start, when
+         * recmgr has read the list. */
+        if (!this._recmgrLoaded(target.name)) {
+            disarm();
+            if (tallied) this._save(st);
+            this._log('carlife: recmgr has not loaded its restart-list entry this boot; staying stock (deferred to next boot)');
+            cb({ action: 'deferred', patch: k, fails: st.fails });
+            return;
+        }
         var dirty = tallied;
         if (!st.arm) {
             st.arm = {
@@ -331,18 +366,14 @@ function makeRecovery(RecoveryCtor, opts) {
             dirty = true;
         }
         var saved = dirty ? this._save(st) : st.read;
-        var limit = recoveryMod.THRESHOLD[k] || 1;
-        if (st.prev && st.prev.own && st.fails > 0 && target.crashThreshold) {
-            limit = Math.min(limit, target.crashThreshold);
-        }
-        if (saved && st.fails < limit) {
-            var a = this._arm('carlife');
-            if (a && !a.armed) this._log('carlife: not armed (' + a.why + '); starts stock');
-            else if (a && !a.already) this._log('carlife: armed coverfix in memory (' + k + ')');
-            cb({ action: 'armed', patch: k, fails: st.fails, inmem: true, armFailed: a && !a.armed ? a.why : undefined });
+        if (!saved) {
+            this._restoreWith(st.fails, saved, cb, undefined, (st.prev && st.prev.own) ? 'crash' : 'boot');
             return;
         }
-        this._restoreWith(st.fails, saved, cb, undefined, (st.prev && st.prev.own) ? 'crash' : 'boot');
+        var a = this._arm('carlife');
+        if (a && !a.armed) this._log('carlife: not armed (' + a.why + '); starts stock');
+        else if (a && !a.already) this._log('carlife: armed coverfix in memory (' + k + ')');
+        cb({ action: 'armed', patch: k, fails: st.fails, inmem: true, armFailed: a && !a.armed ? a.why : undefined });
     };
 
     return rec;
@@ -397,6 +428,14 @@ function onActivate() {
     var rec = ensureRecord();
     if (!rec) return 'no-lib';
     if (rec.enabled !== true) { disarm(); return 'disabled'; }
+    /* Same recmgr-seen gate as the boot step: at activate (an install) recmgr
+     * has not yet read the freshly added carlife entry, so arming now would run
+     * our preload with no restart protection. Defer to the next boot. */
+    if (!recmgr.recmgrLoadedOrSeen(RECMGR_NAME)) {
+        disarm();
+        log('activate: recmgr has not loaded carlife this boot; deferring arm to the next boot');
+        return 'deferred';
+    }
     var a = arm();
     return a.armed ? 'armed' : ('arm-failed: ' + a.why);
 }

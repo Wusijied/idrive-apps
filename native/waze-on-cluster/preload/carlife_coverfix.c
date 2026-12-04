@@ -11,6 +11,9 @@
  *      non-blockingly tees the Annex-B H.264 stream into waze-on-cluster's FIFO
  *      (/run/waze-on-cluster/alt.h264) with SPS/PPS caching and IDR resync so
  *      the cluster map can display the cropped CarLife navigation map.
+ *      DISABLED by default (WOC_CARLIFE_VIDEO != "1"): it is the change that
+ *      hung carlife and rebooted the head unit in 0.14.31, so 0.14.32 ships it
+ *      off as a backstop while the lock fix below is proven on a real car.
  *
  * Safety invariants:
  *   - Only activates when /proc/self/exe matches WOC_CARLIFE_BIN (default
@@ -19,6 +22,12 @@
  *     touching md+0x38; any mismatch forwards completely untouched.
  *   - All FIFO I/O is O_NONBLOCK | O_CLOEXEC, SIGPIPE-safe, and drops frames on
  *     backpressure (never blocks CLSVideoChannel or triggers WatchdogSec=30).
+ *   - Every lock is a non-blocking try-lock: a hook that cannot take it at once
+ *     skips its work (drops a frame / a cover update) instead of spinning.
+ *     carlife's channels run at real-time priority (carlife.service
+ *     LimitRTPRIO=20) on a PREEMPT kernel, where a raw busy spin let a
+ *     preempted low-priority lock holder deadlock a high-priority caller
+ *     (priority inversion) until WatchdogSec=30 SIGABRTed carlife (0.14.31).
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -75,10 +84,20 @@ static size_t g_sps_len = 0;
 static unsigned char g_pps[MAX_PARAM_NAL];
 static size_t g_pps_len = 0;
 
+#ifdef WOC_COVERFIX_TEST
 static inline void spin_lock(volatile int *lk) {
     while (__sync_lock_test_and_set(lk, 1)) {
-        /* brief spin; critical section is short and single-threaded per channel */
+        /* Test-only, single-threaded reset helpers; never on a carlife thread. */
     }
+}
+#endif
+
+/* Try to take the lock without ever spinning: 1 if taken, 0 if already held.
+ * Every hook path uses this so it can never busy-wait on a real-time carlife
+ * thread (priority inversion -> watchdog SIGABRT); a caller that cannot take
+ * the lock skips its best-effort work. */
+static inline int spin_trylock(volatile int *lk) {
+    return __sync_lock_test_and_set(lk, 1) == 0;
 }
 
 static inline void spin_unlock(volatile int *lk) {
@@ -102,8 +121,9 @@ static const char *video_fifo_path(void) {
 }
 
 static int video_tee_enabled(void) {
+    /* Default OFF (0.14.32 backstop): only "1" enables the video tee. */
     const char *env = getenv("WOC_CARLIFE_VIDEO");
-    return !(env && env[0] == '0' && env[1] == '\0');
+    return env && env[0] == '1' && env[1] == '\0';
 }
 
 #ifndef WOC_COVERFIX_TEST
@@ -291,9 +311,10 @@ static int carlife_coverfix_rewrite_md(void *md)
     if (s->data[s->len] != '\0') return 0;
 
     if (s->len == 0) {
-        spin_lock(&g_lock);
-        reset_state_locked();
-        spin_unlock(&g_lock);
+        if (spin_trylock(&g_lock)) {
+            reset_state_locked();
+            spin_unlock(&g_lock);
+        }
         return 0;
     }
 
@@ -322,7 +343,7 @@ static int carlife_coverfix_rewrite_md(void *md)
     char dst_path[MAX_PATH_LEN];
     int rewritten = 0;
 
-    spin_lock(&g_lock);
+    if (!spin_trylock(&g_lock)) return 0; /* busy: forward untouched, skip dedup */
     int same = g_have_cover &&
                sz == g_last_size &&
                h1 == g_last_h1 &&
@@ -451,7 +472,7 @@ void carlife_video_tee_reset(int clear_params) {
 int carlife_video_tee_push(const void *data, unsigned int len)
 #else
 static void video_tee_reset(int clear_params) {
-    spin_lock(&g_video_lock);
+    if (!spin_trylock(&g_video_lock)) return; /* busy: skip; the next resync heals it */
     video_tee_close_locked(clear_params);
     spin_unlock(&g_video_lock);
 }
@@ -463,7 +484,7 @@ static int carlife_video_tee_push(const void *data, unsigned int len)
     const unsigned char *buf = (const unsigned char *)data;
     int wrote = 0;
 
-    spin_lock(&g_video_lock);
+    if (!spin_trylock(&g_video_lock)) return 0; /* busy: drop this frame */
 
     int has_sps = 0, has_pps = 0, has_idr = 0;
     scan_h264_nals(buf, (size_t)len, &has_sps, &has_pps, &has_idr);
@@ -601,10 +622,11 @@ __attribute__((visibility("default")))
 void _ZN15VideoPlayerStub4PlayEv(void *self) {
     if (!real_play) resolve_syms();
     if (real_play) real_play(self);
-    if (g_active) {
-        spin_lock(&g_video_lock);
-        g_video_synced = 0;
-        spin_unlock(&g_video_lock);
+    if (g_active && video_tee_enabled()) {
+        if (spin_trylock(&g_video_lock)) {
+            g_video_synced = 0;
+            spin_unlock(&g_video_lock);
+        }
     }
 }
 
@@ -612,14 +634,14 @@ __attribute__((visibility("default")))
 void _ZN15VideoPlayerStub5PauseEv(void *self) {
     if (!real_pause) resolve_syms();
     if (real_pause) real_pause(self);
-    if (g_active) video_tee_reset(0);
+    if (g_active && video_tee_enabled()) video_tee_reset(0);
 }
 
 __attribute__((visibility("default")))
 void _ZN15VideoPlayerStub4StopEv(void *self) {
     if (!real_stop) resolve_syms();
     if (real_stop) real_stop(self);
-    if (g_active) video_tee_reset(1);
+    if (g_active && video_tee_enabled()) video_tee_reset(1);
 }
 
 #endif /* WOC_COVERFIX_TEST */
