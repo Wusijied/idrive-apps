@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.35
+
 新增 CarLife 关键帧自动采样：CarLife 出流后每 5 秒抓 1 帧完整 1920×720 关键帧，上限 5 分钟 / 60 帧 / 10 MB，存放在内存盘 `/run/waze-on-cluster/carlife-samples.h264`；保存日志时原样打进 `woc-logs-*.tar.gz`，便于离线分析裁切区域。这些帧是未脱敏的主屏画面（含地图与位置），分享日志包前请留意；`carlife_sample_path` 留空即关闭采样。
 
 ## 0.14.34
