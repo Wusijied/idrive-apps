@@ -47,6 +47,7 @@
 #define DEFAULT_CARLIFE_BIN "/usr/bin/carlife"
 #define DEFAULT_COVER_DIR   "/var/cache/projectedmodes/carlife"
 #define DEFAULT_VIDEO_FIFO  "/run/waze-on-cluster/alt.h264"
+#define DEFAULT_VIDEO_FLAG  "/var/opt/waze-on-cluster/carlife-video"
 #define METADATA_ALBUMART_OFF 0x38
 #define MAX_PATH_LEN 512
 #define MAX_COVER_BYTES (2u * 1024u * 1024u)
@@ -80,6 +81,8 @@ static char g_last_ext[8] = {0};
 static int g_fifo_fd = -1;
 static int g_video_synced = 0;
 static int64_t g_last_open_ms = -10000;
+static int64_t g_last_flag_ms = -10000;
+static int g_flag_enabled = 0;
 static unsigned char g_sps[MAX_PARAM_NAL];
 static size_t g_sps_len = 0;
 static unsigned char g_pps[MAX_PARAM_NAL];
@@ -121,10 +124,23 @@ static const char *video_fifo_path(void) {
     return (env && env[0] == '/') ? env : DEFAULT_VIDEO_FIFO;
 }
 
+static const char *video_flag_path(void) {
+    const char *env = getenv("WOC_CARLIFE_VIDEO_FLAG");
+    return (env && env[0] == '/') ? env : DEFAULT_VIDEO_FLAG;
+}
+
 static int video_tee_enabled(void) {
-    /* Default OFF (0.14.32 backstop): only "1" enables the video tee. */
+    /* Explicit env overrides flag file (used by tests and manual overrides). */
     const char *env = getenv("WOC_CARLIFE_VIDEO");
-    return env && env[0] == '1' && env[1] == '\0';
+    if (env && env[0] != '\0') return env[0] == '1' && env[1] == '\0';
+    /* Live toggle via flag file (written by patchd from the OAP app): poll
+     * access(F_OK) at most once per second using whitelisted syscall 21. */
+    int64_t now = mono_ms();
+    if (now - g_last_flag_ms >= 1000 || now < g_last_flag_ms) {
+        g_flag_enabled = (access(video_flag_path(), F_OK) == 0) ? 1 : 0;
+        g_last_flag_ms = now;
+    }
+    return g_flag_enabled;
 }
 
 #ifndef WOC_COVERFIX_TEST
@@ -471,6 +487,7 @@ void carlife_video_tee_reset(int clear_params) {
     spin_lock(&g_video_lock);
     video_tee_close_locked(clear_params);
     g_last_open_ms = -10000;
+    g_last_flag_ms = -10000;
     spin_unlock(&g_video_lock);
 }
 int carlife_video_tee_push(const void *data, unsigned int len)
@@ -483,7 +500,16 @@ static void video_tee_reset(int clear_params) {
 static int carlife_video_tee_push(const void *data, unsigned int len)
 #endif
 {
-    if (!data || len == 0 || len > MAX_VIDEO_PKT || !video_tee_enabled()) return 0;
+    if (!data || len == 0 || len > MAX_VIDEO_PKT) return 0;
+    if (!video_tee_enabled()) {
+        /* If the user just toggled video off, close the FIFO immediately so
+         * waze-on-cluster drops the stream and restores the stock cluster. */
+        if (g_fifo_fd >= 0 && spin_trylock(&g_video_lock)) {
+            video_tee_close_locked(0);
+            spin_unlock(&g_video_lock);
+        }
+        return 0;
+    }
 
     const unsigned char *buf = (const unsigned char *)data;
     int wrote = 0;

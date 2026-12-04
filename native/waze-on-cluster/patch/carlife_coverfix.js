@@ -39,12 +39,11 @@ var SHM_DIR = path.dirname(process.env.WOC_PATCH_SOCK || '/dev/shm/waze-on-clust
 var UNIT = 'carlife.service';
 /* recmgr's restart-list name for carlife (component.json "recmgr"). */
 var RECMGR_NAME = 'carlife';
-/* The H.264 video tee to the cluster is off by default in 0.14.32: it is the
- * change that hung carlife and rebooted the head unit in 0.14.31. The cover-art
- * fix stays on. Re-enable only once the try-lock build of
- * libcarlife_coverfix.so is proven on a real car (set WOC_CARLIFE_VIDEO=1 in
- * the boot service's environment, or flip this). */
-var VIDEO_TEE = process.env.WOC_CARLIFE_VIDEO === '1';
+/* Presence of VIDEO_FLAG turns the H.264 video tee on live (polled every 1 s
+ * by libcarlife_coverfix.so via whitelisted access(F_OK)), controlled from the
+ * OAP app without rebooting the head unit. Absent (default) = video tee off,
+ * album-art coverfix stays on. */
+var VIDEO_FLAG = path.join(STATE_DIR, 'carlife-video');
 var RECORD_FILE = path.join(STATE_DIR, 'inmem-carlife.json');
 var STATE_FILE = path.join(STATE_DIR, 'carlife-boot-recovery.json');
 var STATE_LOCK = path.join(SHM_DIR, 'carlife-boot-recovery.json.lock');
@@ -203,12 +202,15 @@ function arm(opts) {
         fs.closeSync(fd);
         fs.chmodSync(RESULT_FILE, 0o644);
         if (process.getuid && process.getuid() === 0) fs.chownSync(RESULT_FILE, ids.uid, ids.gid);
-        writeWhole(ENV_FILE,
+        var envBody =
             'LD_PRELOAD=' + (pre ? pre + ' ' : '') + LIB + '\n' +
             'WOC_CARLIFE_RESULT=' + RESULT_FILE + '\n' +
             'WOC_CARLIFE_BIN=' + TARGET + '\n' +
-            'WOC_CARLIFE_VIDEO=' + (VIDEO_TEE ? '1' : '0') + '\n',
-            0o644, false);
+            'WOC_CARLIFE_VIDEO_FLAG=' + VIDEO_FLAG + '\n';
+        if (process.env.WOC_CARLIFE_VIDEO === '0' || process.env.WOC_CARLIFE_VIDEO === '1') {
+            envBody += 'WOC_CARLIFE_VIDEO=' + process.env.WOC_CARLIFE_VIDEO + '\n';
+        }
+        writeWhole(ENV_FILE, envBody, 0o644, false);
         try { fs.unlinkSync(ARM_ERROR_FILE); } catch (e) {}
         return { armed: true };
     } catch (e) {
@@ -440,9 +442,35 @@ function onActivate() {
     return a.armed ? 'armed' : ('arm-failed: ' + a.why);
 }
 
+function videoEnabled() {
+    return exists(VIDEO_FLAG);
+}
+
+function setVideoEnabled(on) {
+    if (on) {
+        ensureDir(STATE_DIR);
+        writeWhole(VIDEO_FLAG, '1\n', 0o644);
+    } else {
+        try { fs.unlinkSync(VIDEO_FLAG); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    }
+    return videoEnabled();
+}
+
+function status() {
+    var present = exists(TARGET);
+    var rec = readRecord();
+    var res = result();
+    return {
+        present: present,
+        video: present && videoEnabled(),
+        armed: armed() || !!(res && res.applied === true),
+        recovered: !!(rec && rec.enabled === false && rec.by === 'recovery'),
+    };
+}
+
 function onDeactivate() {
     disarm();
-    [RECORD_FILE, STATE_FILE, ARM_ERROR_FILE, RESULT_FILE].forEach(function (f) {
+    [RECORD_FILE, STATE_FILE, ARM_ERROR_FILE, RESULT_FILE, VIDEO_FLAG].forEach(function (f) {
         try { fs.unlinkSync(f); } catch (e) {}
     });
 }
@@ -467,9 +495,10 @@ function runBoot() {
 }
 
 module.exports = {
-    TARGET: TARGET, LIB: LIB, ENV_FILE: ENV_FILE, RESULT_FILE: RESULT_FILE, RECORD_FILE: RECORD_FILE, STATE_FILE: STATE_FILE,
+    TARGET: TARGET, LIB: LIB, ENV_FILE: ENV_FILE, RESULT_FILE: RESULT_FILE, RECORD_FILE: RECORD_FILE, STATE_FILE: STATE_FILE, VIDEO_FLAG: VIDEO_FLAG,
     readRecord: readRecord, ensureRecord: ensureRecord, current: current, kind: kind,
     disable: disable, markProven: markProven, arm: arm, armed: armed, disarm: disarm, result: result,
+    videoEnabled: videoEnabled, setVideoEnabled: setVideoEnabled, status: status,
     makeRecovery: makeRecovery, onActivate: onActivate, onDeactivate: onDeactivate,
 };
 

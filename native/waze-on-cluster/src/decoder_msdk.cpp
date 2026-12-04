@@ -545,9 +545,10 @@ bool Decoder::State::start(const AccessUnit &au)
     vpp.AsyncDepth = 1;
     vpp.IOPattern = MFX_IOPATTERN_IN_OPAQUE_MEMORY | MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     vpp.vpp.In = in;
+    const SourceCrop::Rule *rule = crop.find(in.CropW, in.CropH);
     const bool cropped = crop_picture(crop, &vpp.vpp.In.CropX, &vpp.vpp.In.CropY, &vpp.vpp.In.CropW, &vpp.vpp.In.CropH);
-    w = out_w ? out_w : cropped ? crop.w : in.CropW;
-    h = out_h ? out_h : cropped ? crop.h : in.CropH;
+    w = out_w ? out_w : (cropped && rule) ? rule->w : in.CropW;
+    h = out_h ? out_h : (cropped && rule) ? rule->h : in.CropH;
     full_w = w;
     full_h = h;
     part = part_refused = OutputPart();   /* VPP set up whole below; a part at the first picture */
@@ -781,9 +782,10 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, mfxSyncPoint decoded, const F
     if (own.CropW != seen_w || own.CropH != seen_h) {
         seen_w = own.CropW;
         seen_h = own.CropH;
-        if (cropped)
-            log_info("decoder: picture %ux%u, map from its %ux%u at %u,%u, to %ux%u", own.CropW, own.CropH, crop.w, crop.h,
-                     crop.x, crop.y, w, h);
+        const SourceCrop::Rule *r = cropped ? crop.find(own.CropW, own.CropH) : nullptr;
+        if (r)
+            log_info("decoder: picture %ux%u, map from its %ux%u at %u,%u, to %ux%u", own.CropW, own.CropH, r->w, r->h,
+                     r->x, r->y, w, h);
         else
             log_info("decoder: picture %ux%u, to %ux%u", own.CropW, own.CropH, w, h);
     }

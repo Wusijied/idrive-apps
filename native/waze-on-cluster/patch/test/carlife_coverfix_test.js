@@ -106,8 +106,13 @@ function runTick(rec) {
         envText.indexOf('LD_PRELOAD=/usr/lib/libschedconfig.so.1 ' + fakeLib) === 0 &&
         envText.indexOf('WOC_CARLIFE_RESULT=' + cf.RESULT_FILE) >= 0 &&
         envText.indexOf('WOC_CARLIFE_BIN=' + fakeBin) >= 0, envText);
-    ok('env sets the video tee off by default (0.14.32 backstop)',
-        envText.indexOf('WOC_CARLIFE_VIDEO=0') >= 0, envText);
+    ok('env wires WOC_CARLIFE_VIDEO_FLAG and defaults video tee off',
+        envText.indexOf('WOC_CARLIFE_VIDEO_FLAG=' + cf.VIDEO_FLAG) >= 0 &&
+        envText.indexOf('WOC_CARLIFE_VIDEO=') < 0 &&
+        cf.videoEnabled() === false && cf.status().present === true && cf.status().video === false, envText);
+    ok('setVideoEnabled toggles flag file live',
+        cf.setVideoEnabled(true) === true && cf.status().video === true &&
+        cf.setVideoEnabled(false) === false && cf.status().video === false);
     ok('result file created by arm', fs.existsSync(cf.RESULT_FILE));
 
     /* 2. Healthy run (60 s / 50 ms test window) with matching PID result ->

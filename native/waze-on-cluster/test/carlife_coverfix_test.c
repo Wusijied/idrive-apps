@@ -185,14 +185,28 @@ int main(void) {
     };
     unsigned char vbuf[256];
 
-    /* Default off (0.14.32 backstop): with WOC_CARLIFE_VIDEO unset the tee
+    /* Default off: with WOC_CARLIFE_VIDEO unset and flag file absent, the tee
      * writes nothing, not even on an IDR. */
+    char flag_path[256];
+    snprintf(flag_path, sizeof(flag_path), "%s/carlife-video", dir);
+    unlink(flag_path);
+    assert(setenv("WOC_CARLIFE_VIDEO_FLAG", flag_path, 1) == 0);
     assert(unsetenv("WOC_CARLIFE_VIDEO") == 0);
     carlife_video_tee_reset(1);
     assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
     assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 
-    /* Enable the tee for the resync assertions. */
+    /* Live toggle ON via flag file (no env override): IDR passes through. */
+    write_file(flag_path, "1\n", 2);
+    carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 1);
+    assert(read(rfd, vbuf, sizeof(vbuf)) == (ssize_t)sizeof(pkt_idr));
+    /* Live toggle OFF by removing flag file: next push stops and closes FIFO. */
+    unlink(flag_path);
+    carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
+
+    /* Enable the tee via env override for the resync assertions. */
     assert(setenv("WOC_CARLIFE_VIDEO", "1", 1) == 0);
     carlife_video_tee_reset(1);
 
@@ -218,9 +232,11 @@ int main(void) {
     assert(carlife_video_tee_push(pkt_pframe, sizeof(pkt_pframe)) == 0);
     assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 
-    /* WOC_CARLIFE_VIDEO=0 disables video tee completely. */
+    /* WOC_CARLIFE_VIDEO=0 disables video tee completely even if flag exists. */
+    write_file(flag_path, "1\n", 2);
     assert(setenv("WOC_CARLIFE_VIDEO", "0", 1) == 0);
     assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
+    unlink(flag_path);
     carlife_video_tee_reset(1);
     close(rfd);
     unlink(fifo_path);

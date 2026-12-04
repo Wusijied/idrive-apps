@@ -1216,6 +1216,7 @@ function status(extra, aaExtra, opts) {
         msg.aa = aaMsg(aa);
         if (aaExtra) Object.keys(aaExtra).forEach(function (k) { msg.aa[k] = aaExtra[k]; });
         msg.wifi = wifi ? wifi.current() : null;
+        msg.carlife = require('./carlife_coverfix.js').status();
         msg.own_settings = ownSettings();
         if (sock) reply(sock, msg); else send(msg);
     }
@@ -2735,6 +2736,20 @@ function handle(line, sock) {
     if (msg.cmd === 'hud-keep-shown') {
         if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'hud-keep-shown-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
         saveMapSettings(sock, 'hud-keep-shown-reply', { hud_keep_shown: msg.on }, 'the HUD map over pop-ups');
+        return;
+    }
+    if (msg.cmd === 'carlife-video') {
+        if (msg.on !== 0 && msg.on !== 1) { reply(sock, { ev: 'carlife-video-reply', ok: false, reason: 'on must be 0 or 1' }); return; }
+        try {
+            var cl = require('./carlife_coverfix.js');
+            var on = cl.setVideoEnabled(msg.on === 1);
+            log('carlife video tee: ' + (on ? 'on' : 'off'));
+            reply(sock, { ev: 'carlife-video-reply', ok: true, on: on ? 1 : 0, carlife: cl.status() });
+            status();
+        } catch (e) {
+            log('carlife video tee toggle failed: ' + e.message);
+            reply(sock, { ev: 'carlife-video-reply', ok: false, reason: e.message });
+        }
         return;
     }
     /* The driver profile and its own settings: not operations on carplay either. */

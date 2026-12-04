@@ -863,6 +863,94 @@
             }
           ]
         },
+        "97": {
+          "type": "label",
+          "name": "wocHeadCarLife",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "CarLife",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "98": {
+          "type": "label",
+          "name": "wocCarLifeStatus",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 0,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Status: Connecting…",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "99": {
+          "type": "button",
+          "name": "wocCarLifeEnable",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "On",
+                "type": "Text"
+              }
+            }
+          ]
+        },
+        "100": {
+          "type": "button",
+          "name": "wocCarLifeDisable",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Off",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "34": {
           "type": "button",
           "name": "wocRestart",
