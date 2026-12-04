@@ -270,10 +270,11 @@ $(T)/libwocpatch.so: preload/wocpatch.c
 	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 	strip --strip-unneeded $@
 
-$(T)/libcarlife_coverfix.so: preload/carlife_coverfix.c
+$(T)/libcarlife_coverfix.so: preload/carlife_coverfix.c preload/carlife_coverfix.syms.allow
 	@mkdir -p $(@D)
 	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 	strip --strip-unneeded $@
+	$(PYTHON) tools/woc_abi.py check-syscalls $@ preload/carlife_coverfix.syms.allow
 
 # The library against a test program, in the unit's toolchain image.
 test-preload:

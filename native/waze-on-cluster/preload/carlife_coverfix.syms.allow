@@ -1,0 +1,50 @@
+# Allow list of symbols libcarlife_coverfix.so may import (bare names).
+#
+# carlife installs a seccomp whitelist (SyscallSeccomp::install_syscall_filter)
+# whose default action is SECCOMP_RET_KILL_THREAD: a libc call that reaches a
+# syscall outside the whitelist kills carlife's thread with SIGSYS (status 31),
+# which stalls the watchdog and reboots the head unit. msync(2) and fchmod(2)
+# did exactly that in 0.14.31/0.14.32. Every entry below is reviewed against
+# carlife's filter; `make target` runs woc_abi.py check-syscalls against it.
+#
+# Add a symbol here ONLY after confirming its syscall is in carlife's whitelist,
+# or that it is called only before the filter is installed (coverfix_init runs
+# in the ELF constructor, before main(), before the filter), or that it makes
+# no syscall at all.
+
+# --- toolchain / weak (no syscall) ---
+_ITM_deregisterTMCloneTable
+_ITM_registerTMCloneTable
+__cxa_finalize
+__gmon_start__
+__errno_location
+__stack_chk_fail
+__memcpy_chk
+__snprintf_chk
+
+# --- libc, no syscall ---
+memcmp
+strcmp
+strncmp
+strnlen
+snprintf
+getenv
+dlsym
+
+# --- syscalls in carlife's seccomp whitelist (runtime use) ---
+access      # 21  is_mapped_range replacement + dst existence probe
+chmod       # 90  copy_atomic (replaces fchmod 91, which is NOT whitelisted)
+clock_gettime  # mono_ms (video path); vDSO
+close       # 3
+__fxstat    # 5 (fstat) hash_file
+getpid      # 39 copy_atomic temp name, write_result
+open        # 2  hash_file, copy_atomic, write_result
+read        # 0  hash_file, copy_atomic
+rename      # 82 copy_atomic
+unlink      # 87 copy_atomic error path
+write       # 1  copy_atomic, write_result
+
+# --- used only before seccomp is installed (coverfix_init, pre-main) ---
+readlink    # 89  is_target_process
+sigaction   # 13 (rt_sigaction) SIGPIPE guard
+signal      # 13 (rt_sigaction) SIGPIPE guard

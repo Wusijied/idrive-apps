@@ -18,8 +18,10 @@
  * Safety invariants:
  *   - Only activates when /proc/self/exe matches WOC_CARLIFE_BIN (default
  *     /usr/bin/carlife), so child processes inheriting LD_PRELOAD do nothing.
- *   - Validates mapped memory via msync(MS_ASYNC) and strict path prefix before
- *     touching md+0x38; any mismatch forwards completely untouched.
+ *   - Validates the album-art pointer with access(2) (EFAULT-safe, whitelisted)
+ *     and a strict path prefix before touching md+0x38; any mismatch forwards
+ *     completely untouched. It uses only syscalls in carlife's seccomp
+ *     whitelist (no msync/fchmod, which the filter kills with SIGSYS).
  *   - All FIFO I/O is O_NONBLOCK | O_CLOEXEC, SIGPIPE-safe, and drops frames on
  *     backpressure (never blocks CLSVideoChannel or triggers WatchdogSec=30).
  *   - Every lock is a non-blocking try-lock: a hook that cannot take it at once
@@ -38,7 +40,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -237,7 +238,6 @@ static int copy_atomic(const char *dir, const char *src_path, const char *dst_pa
         close(sfd);
         return -1;
     }
-    (void)fchmod(dfd, 0644);
 
     unsigned char buf[IO_CHUNK];
     uint64_t total = 0;
@@ -262,6 +262,10 @@ static int copy_atomic(const char *dir, const char *src_path, const char *dst_pa
         unlink(tmp_path);
         return -1;
     }
+    /* Force 0644 under a restrictive umask (the boot service may set 077) so
+     * the HMI can read the cover. chmod(2) (90) is in carlife's seccomp
+     * whitelist; fchmod(2) (91) is NOT and would kill the thread with SIGSYS. */
+    (void)chmod(tmp_path, 0644);
     if (rename(tmp_path, dst_path) != 0) {
         unlink(tmp_path);
         return -1;
@@ -275,19 +279,6 @@ static void reset_state_locked(void) {
     g_last_h1 = 0;
     g_last_h2 = 0;
     g_last_ext[0] = '\0';
-}
-
-/* Probes that [ptr, ptr+len] lies in mapped memory before dereferencing, so a
- * future firmware with a changed MetaData layout cannot segfault on garbage. */
-static int is_mapped_range(const void *ptr, size_t len) {
-    uintptr_t start = (uintptr_t)ptr;
-    if (start < 0x10000u || start + len < start) return 0;
-    long ps = sysconf(_SC_PAGESIZE);
-    if (ps <= 0) ps = 4096;
-    uintptr_t mask = (uintptr_t)ps - 1u;
-    uintptr_t page_start = start & ~mask;
-    uintptr_t page_end = ((start + len) & ~mask) + (uintptr_t)ps;
-    return msync((void *)page_start, (size_t)(page_end - page_start), MS_ASYNC) == 0;
 }
 
 /* Inspects and, when valid, rewrites md->albumArt in-place.
@@ -307,19 +298,32 @@ static int carlife_coverfix_rewrite_md(void *md)
     if (!md) return 0;
     struct cxx11_string *s = (struct cxx11_string *)((unsigned char *)md + METADATA_ALBUMART_OFF);
     if (!s->data || s->len > MAX_PATH_LEN - 1) return 0;
-    if (!is_mapped_range(s->data, s->len + 1)) return 0;
-    if (s->data[s->len] != '\0') return 0;
 
     if (s->len == 0) {
-        if (spin_trylock(&g_lock)) {
-            reset_state_locked();
-            spin_unlock(&g_lock);
+        /* Empty std::string: data points at its own SSO buffer. Pointer
+         * compare only, the bytes at s->data are never dereferenced. */
+        if (s->data == s->u.local) {
+            if (spin_trylock(&g_lock)) {
+                reset_state_locked();
+                spin_unlock(&g_lock);
+            }
         }
         return 0;
     }
 
-    /* Must be heap-allocated (not SSO) so capacity lives in u.cap. */
+    /* Must be heap-allocated (not SSO) so capacity lives in u.cap. Pointer and
+     * integer compares only; s->data's bytes are still not touched. */
     if (s->data == s->u.local || s->u.cap < s->len) return 0;
+
+    /* First touch of the path: access() copies the string in the kernel, so a
+     * bad pointer returns EFAULT (never SIGSEGV) and a missing file ENOENT. It
+     * validates the pointer AND requires the cover file to exist, using only
+     * syscalls in carlife's seccomp whitelist. msync(2) is deliberately NOT
+     * used: carlife's filter kills any thread that calls it with SIGSYS. */
+    if (access(s->data, R_OK) != 0) return 0;
+    /* The path is now a valid, readable, NUL-terminated C string. Confirm its
+     * length matches the std::string's (guards a changed MetaData layout). */
+    if (strnlen(s->data, (size_t)MAX_PATH_LEN) != s->len) return 0;
 
     const char *dir = cover_dir();
     size_t dir_len = strlen(dir);
@@ -547,15 +551,15 @@ static int carlife_video_tee_push(const void *data, unsigned int len)
 
 typedef void (*fn_meta1_t)(void *self, void *md);
 typedef void (*fn_meta2_t)(void *self, void *client_id, void *md);
-typedef void (*fn_push_t)(void *self, const void *data, unsigned int len, unsigned int pts);
-typedef void (*fn_void_t)(void *self);
+typedef int (*fn_push_t)(void *self, const void *data, unsigned int len, unsigned int pts);
+typedef int (*fn_ret_t)(void *self);
 
 static fn_meta1_t real_meta1 = NULL;
 static fn_meta2_t real_meta2 = NULL;
 static fn_push_t  real_push_data = NULL;
-static fn_void_t  real_play = NULL;
-static fn_void_t  real_pause = NULL;
-static fn_void_t  real_stop = NULL;
+static fn_ret_t   real_play = NULL;
+static fn_ret_t   real_pause = NULL;
+static fn_ret_t   real_stop = NULL;
 
 static const char SYM_META1[] =
     "_ZN2v12de3bmw12infotainment3a4a12baiducarlife9carlifemp20CarLifeMpStubDefault"
@@ -573,9 +577,9 @@ static void resolve_syms(void) {
     if (!real_meta1)     real_meta1     = (fn_meta1_t)dlsym(RTLD_NEXT, SYM_META1);
     if (!real_meta2)     real_meta2     = (fn_meta2_t)dlsym(RTLD_NEXT, SYM_META2);
     if (!real_push_data) real_push_data = (fn_push_t)dlsym(RTLD_NEXT, SYM_PUSH);
-    if (!real_play)      real_play      = (fn_void_t)dlsym(RTLD_NEXT, SYM_PLAY);
-    if (!real_pause)     real_pause     = (fn_void_t)dlsym(RTLD_NEXT, SYM_PAUSE);
-    if (!real_stop)      real_stop      = (fn_void_t)dlsym(RTLD_NEXT, SYM_STOP);
+    if (!real_play)      real_play      = (fn_ret_t)dlsym(RTLD_NEXT, SYM_PLAY);
+    if (!real_pause)     real_pause     = (fn_ret_t)dlsym(RTLD_NEXT, SYM_PAUSE);
+    if (!real_stop)      real_stop      = (fn_ret_t)dlsym(RTLD_NEXT, SYM_STOP);
 }
 
 __attribute__((constructor))
@@ -612,36 +616,40 @@ void _ZN2v12de3bmw12infotainment3a4a12baiducarlife9carlifemp20CarLifeMpStubDefau
 }
 
 __attribute__((visibility("default")))
-void _ZN15VideoPlayerStub8PushDataEPKvjj(void *self, const void *data, unsigned int len, unsigned int pts) {
+int _ZN15VideoPlayerStub8PushDataEPKvjj(void *self, const void *data, unsigned int len, unsigned int pts) {
     if (!real_push_data) resolve_syms();
-    if (real_push_data) real_push_data(self, data, len, pts);
+    int rv = real_push_data ? real_push_data(self, data, len, pts) : 0;
     if (g_active) (void)carlife_video_tee_push(data, len);
+    return rv;
 }
 
 __attribute__((visibility("default")))
-void _ZN15VideoPlayerStub4PlayEv(void *self) {
+int _ZN15VideoPlayerStub4PlayEv(void *self) {
     if (!real_play) resolve_syms();
-    if (real_play) real_play(self);
+    int rv = real_play ? real_play(self) : 0;
     if (g_active && video_tee_enabled()) {
         if (spin_trylock(&g_video_lock)) {
             g_video_synced = 0;
             spin_unlock(&g_video_lock);
         }
     }
+    return rv;
 }
 
 __attribute__((visibility("default")))
-void _ZN15VideoPlayerStub5PauseEv(void *self) {
+int _ZN15VideoPlayerStub5PauseEv(void *self) {
     if (!real_pause) resolve_syms();
-    if (real_pause) real_pause(self);
+    int rv = real_pause ? real_pause(self) : 0;
     if (g_active && video_tee_enabled()) video_tee_reset(0);
+    return rv;
 }
 
 __attribute__((visibility("default")))
-void _ZN15VideoPlayerStub4StopEv(void *self) {
+int _ZN15VideoPlayerStub4StopEv(void *self) {
     if (!real_stop) resolve_syms();
-    if (real_stop) real_stop(self);
+    int rv = real_stop ? real_stop(self) : 0;
     if (g_active && video_tee_enabled()) video_tee_reset(1);
+    return rv;
 }
 
 #endif /* WOC_COVERFIX_TEST */
