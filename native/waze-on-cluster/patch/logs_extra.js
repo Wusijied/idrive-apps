@@ -18,6 +18,10 @@
  *       inmem-carplay-result.json, inmem-aapd-result.json
  *                          what libwocpatch.so did at the last armed start
  *                          of this boot
+ *       carlife-boot-recovery.json, inmem-carlife.json, inmem-carlife-result.json
+ *                          the CarLife cover-fix boot recovery state, its
+ *                          in-memory record, and what libcarlife_coverfix.so
+ *                          did at the last armed start (carlife_coverfix.js)
  *       restart-record-<n>-<boot id>-<recmgr|crashhandler>.xml
  *                          the restart records the carplay boot step kept
  *                          (recovery.js keepRestartRecords)
@@ -229,6 +233,9 @@ function report(dir) {
         ['inmem-aapd.json', fileText(r('/var/opt/waze-on-cluster/inmem-aapd.json'))],
         ['inmem-carplay-result.json', fileText(r('/run/woc-preload/carplay.result'))],
         ['inmem-aapd-result.json', fileText(r('/run/woc-preload/aapd.result'))],
+        ['carlife-boot-recovery.json', fileText(r('/var/opt/waze-on-cluster/carlife-boot-recovery.json'))],
+        ['inmem-carlife.json', fileText(r('/var/opt/waze-on-cluster/inmem-carlife.json'))],
+        ['inmem-carlife-result.json', fileText(r('/run/woc-preload/carlife.result'))],
         ['coding.txt', codingText],
         ['deploy.txt', deployText],
     ].concat(names.map(function (n) { return ['restart-record-' + n, fileText(path.join(records, n))]; })));

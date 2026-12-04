@@ -11,7 +11,7 @@
 # journal lines the journal service keeps (in RAM: journal.log and its
 # rotations; on /var/opt: the journal-*.log written around failures and at
 # shutdowns), CarPlay's boot recovery state with its log of how each start
-# was counted, and the shutdown marks of carplay and aapd,
+# was counted, and the shutdown marks of carplay, aapd and carlife,
 # the renderer's and the capture's status files, this boot's journal of the
 # tools and of carplay (what the journal still holds), the list of boots,
 # the carplay patch probe (where its edit sites are in this carplay), the
@@ -90,6 +90,7 @@ done
 copy "$ROOT/var/opt/waze-on-cluster/boot-recovery.json" boot-recovery.json
 copy "$ROOT/var/opt/waze-on-cluster/shutdown" boot-recovery-shutdown
 copy "$ROOT/var/opt/waze-on-cluster/shutdown-aapd" boot-recovery-shutdown-aapd
+copy "$ROOT/var/opt/waze-on-cluster/shutdown-carlife" boot-recovery-shutdown-carlife
 
 for f in /run/cluster-render/*; do
     copy "$f" "run-cluster-render-${f##*/}"

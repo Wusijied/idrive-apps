@@ -3,7 +3,7 @@
 [Unit]
 Description=waze-on-cluster boot recovery: watch carplay and aapd and restore the original if a patch makes it crash
 RequiresMountsFor=/var/opt
-After=local-fs.target waze-on-cluster-boot.service waze-on-cluster-aa-boot.service
+After=local-fs.target waze-on-cluster-boot.service waze-on-cluster-aa-boot.service waze-on-cluster-carlife-boot.service
 
 [Service]
 # Root, like patchd: it remounts / read-write only to write a verified

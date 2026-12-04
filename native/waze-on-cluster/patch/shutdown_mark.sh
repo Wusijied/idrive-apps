@@ -80,4 +80,5 @@ mark() {
 
 mark carplay.service shutdown
 mark aapd.service shutdown-aapd sigkill
+mark carlife.service shutdown-carlife sigkill
 exit 0

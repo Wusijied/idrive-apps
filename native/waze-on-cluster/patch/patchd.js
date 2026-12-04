@@ -2962,8 +2962,13 @@ function oneShot(which) {
         process.stdout.write(JSON.stringify(result) + '\n');
         process.exit(1);
     }
-    if (which === 'deactivate') markBy = 'removal';
-    else moveMapSettings();
+    if (which === 'deactivate') {
+        markBy = 'removal';
+        try { require('./carlife_coverfix.js').onDeactivate(); } catch (e) { log('deactivate: carlife coverfix: ' + e.message); }
+    } else {
+        moveMapSettings();
+        try { log('activate: carlife coverfix: ' + require('./carlife_coverfix.js').onActivate()); } catch (e) { log('activate: carlife coverfix: ' + e.message); }
+    }
     highfInstall = which === 'activate' && headUnit.variant() === 'HIGHF';
     try { ensureDir(path.dirname(SOCK)); } catch (e) { result.status = e.message; finish(1); return; }
     lock.acquire(20000, function (got) {

@@ -360,7 +360,7 @@ function diskPatchKind(t) {
     return !rec ? 'unknown' : !rec.patched ? 'original' : rec.proven ? 'proven' : 'unproven';
 }
 function patchKind(t) {
-    return inmemKind(t) || diskPatchKind(t);
+    return t.kind ? t.kind() : (inmemKind(t) || diskPatchKind(t));
 }
 
 /* The kind of t's in-memory patch ('proven' or 'unproven'), or null when
@@ -1171,7 +1171,7 @@ Recovery.prototype._restoreWith = function (fails, saved, cb, refused, why) {
         : saved ? 'restoring the original ' + n + ' after ' + fails + ' failed patched boots or crashes'
         : 'restoring the original ' + n + ': the boot-recovery state cannot be saved');
     this.restoring = true;
-    var inMem = !!inmemKind(this.target), restore = inMem ? this._disarm : this._restore;
+    var inMem = !!(this.target.kind ? this.target.kind() : inmemKind(this.target)), restore = inMem ? this._disarm : this._restore;
     restore(fails, function (err, outcome) {
         self.restoring = false;
         var r;
@@ -1677,7 +1677,7 @@ function whenCoding(ms, cb) {
  * service's next start. */
 function runWatcher() {
     var names = ['carplay'].concat(exists(TARGETS.aapd.target) ? ['aapd'] : []);
-    watch(names.map(function (n) {
+    var list = names.map(function (n) {
         var r = new Recovery({ target: TARGETS[n] });
         r.before = function (go) {
             var rec = inmem.readRecord(n);
@@ -1686,7 +1686,10 @@ function runWatcher() {
         };
         r.after = function () { whenCoding(120000, function () { if (codingMoved(n)) retryPlan(n, function () {}, 0, 60000, true, r); }); };
         return r;
-    }));
+    });
+    var cf = require('./carlife_coverfix.js');
+    if (exists(cf.TARGET)) list.push(cf.makeRecovery(Recovery));
+    watch(list);
 }
 
 /* Follows each Recovery of recs: its `before` first, then its boot
