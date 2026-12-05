@@ -607,7 +607,7 @@
             }
           ]
         },
-        "98": {
+        "101": {
           "type": "button",
           "name": "wocHudScale",
           "properties": {
@@ -941,7 +941,7 @@
             }
           ]
         },
-        "97": {
+        "102": {
           "type": "label",
           "name": "wocHeadCarLife",
           "properties": {
@@ -963,7 +963,7 @@
             }
           ]
         },
-        "98": {
+        "103": {
           "type": "label",
           "name": "wocCarLifeStatus",
           "properties": {
@@ -985,7 +985,7 @@
             }
           ]
         },
-        "99": {
+        "104": {
           "type": "button",
           "name": "wocCarLifeEnable",
           "properties": {
@@ -1007,7 +1007,7 @@
             }
           ]
         },
-        "100": {
+        "105": {
           "type": "button",
           "name": "wocCarLifeDisable",
           "properties": {
