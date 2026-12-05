@@ -105,6 +105,11 @@ function distanceText(meters) {
     var d = nav.distance(meters);
     return d.value + (d.unit ? ' ' + d.unit : '');
 }
+function remainingKmText(meters) {
+    if (meters === null) return '';
+    var km = meters / 1000;
+    return (km < 1 ? km.toFixed(2) : km.toFixed(1)) + ' km';
+}
 function directionText(direction) {
     return {
         left: '前方左转',
@@ -179,17 +184,20 @@ function render(state, font, now) {
 
     var etaTime = state && state.state === 'navigating' ? timeText(state, now || Date.now()) : '';
     var remainTime = state && state.remainingTimeS !== null ? Math.ceil(state.remainingTimeS / 60) + ' min' : '';
-    var remainDistance = state ? distanceText(state.remainingDistanceM) : '';
+    var remainDistance = state ? remainingKmText(state.remainingDistanceM) : '';
     var rows = [];
-    if (remainDistance) rows.push(['剩余路程', remainDistance]);
+    if (remainDistance) rows.push(['剩余公里', remainDistance]);
     if (remainTime) rows.push(['剩余时间', remainTime.replace(' min', ' 分钟')]);
     if (etaTime) rows.push(['预计到达', etaTime]);
     var hasEta = rows.length > 0;
     if (hasEta) {
+        var valueX = rows.reduce(function(x, row) {
+            return Math.max(x, 18 + eta.measure(row[0], 16) + 12);
+        }, 18);
         rows.forEach(function(row, i) {
             var y = 7 + i * 14;
-            eta.text(row[0], 18, y, 16, [180, 190, 200], 170);
-            eta.text(row[1], 188, y, 18, [255, 255, 255], ETA_W - 206);
+            eta.text(row[0], 18, y, 16, [180, 190, 200], valueX - 18);
+            eta.text(row[1], valueX, y, 18, [255, 255, 255], ETA_W - valueX - 18);
         });
     }
     return { turn: turn.pixels, eta: eta.pixels, showTurn: hasTurn, showEta: hasEta };

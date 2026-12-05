@@ -846,10 +846,7 @@ class WazeClusterControl extends EventEmitter {
     hudFontPct() {
         if (this.shownOn() !== 'simple' || !this.simpleHud) return null;
         const pct = this._askedFont != null ? this._askedFont : this.simpleHud.hudFontPct;
-        if (pct === null) return null;
-        const style = this.hudStyle();
-        // 风格 2、3 的版式放不下放大的字，只提供标准和 90%。
-        return style >= 2 ? Math.min(pct || 100, 100) : pct || 100;
+        return pct === null ? null : pct || 100;
     }
 
     canChangeHudFont() {
@@ -864,9 +861,7 @@ class WazeClusterControl extends EventEmitter {
     cycleHudFont() {
         if (!this.canChangeHudFont()) return;
         const cur = this.hudFontPct();
-        const style = this.hudStyle();
-        const sizes = style >= 2 ? [100, 90] : HUD_FONT_PCTS;
-        const next = sizes[(sizes.indexOf(cur) + 1) % sizes.length];
+        const next = HUD_FONT_PCTS[(HUD_FONT_PCTS.indexOf(cur) + 1) % HUD_FONT_PCTS.length];
         this._clearAskedFont();
         this._askedFont = next;
         this._askedFontTimer = setTimeout(() => {

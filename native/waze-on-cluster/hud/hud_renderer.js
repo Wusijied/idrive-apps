@@ -227,10 +227,15 @@
     function drawTripRows(s, state, x, y, width, fs) {
         var rows = tripRows(state);
         var labelSize = safeFont(15 * fs), valueSize = safeFont(17 * fs);
+        var labelWidth = rows.reduce(function(max, row) {
+            return Math.max(max, s.measure(row[0], labelSize));
+        }, 0);
+        var valueOffset = (labelWidth + safeW(8 * fs)) / SAFE_SCALE_X;
         rows.slice(0, 3).forEach(function(row, i) {
             var rowY = y + i * 14;
-            s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(width * 0.48));
-            s.text(row[1], safeX(x + width * 0.48), safeY(rowY), valueSize, WHITE, safeW(width * 0.52));
+            var remainingWidth = Math.max(0, width - valueOffset);
+            s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(valueOffset));
+            s.text(row[1], safeX(x + valueOffset), safeY(rowY), valueSize, WHITE, safeW(remainingWidth));
         });
     }
     // Pencil「453×200 安全区」映射到默认 454×272（y=104）HUD 图层，1.76× 超采样并支持实时缩放与位移。
@@ -964,7 +969,6 @@
         });
         style = normalizeStyle(style);
         var fs = typeof fontPct === 'number' && fontPct >= 80 && fontPct <= 150 ? fontPct / 100 : 1;
-        if (style >= 2) fs = Math.min(fs, 1);
         var dfs = 1 + (fs - 1) * 0.5;
         if (state.state === 'inactive') return s.pixels;
         if (state.state === 'cruising') return renderCruise(s, state, fs, style);

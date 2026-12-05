@@ -504,7 +504,7 @@ async function main() {
         await until('结构化导航已绘制', () => simpleFrames.some((f) => f.visible));
         const hudStyle = byName.wocHudStyle;
         await until('简洁模式默认显示风格 1', () => hudStyle.enabled && hudStyle.text === 'HUD style: Style 1');
-        // 风格 1 的字号可以放大；风格 2、3 只有标准和 90%。
+        // 所有风格都使用同一组字号，缩小和放大时同步改变文字大小。
         const hudFont = byName.wocHudFont, control = OnlineApp.instance._control;
         const fontSizes = async (count) => {
             const seen = [];
@@ -521,9 +521,8 @@ async function main() {
             await until(`切换到风格 ${style}`, () => patch.map.hud_simple_style === style &&
                 OnlineApp.instance._simpleHud.hudStyle === style && hudStyle.text === `HUD style: Style ${style}`);
             await sleep(450); // 等待车机按键去重窗口结束。
-            if (style !== 1) assert(!(await fontSizes(3)).some((pct) => pct > 100), '风格 ' + style + ' 不提供放大字号');
+            assert((await fontSizes(2)).some((pct) => pct > 100), '风格 ' + style + ' 可以放大字号');
         }
-        assert((await fontSizes(2)).some((pct) => pct > 100), '风格 1 可以放大字号');
         const simpleKeep = byName.wocHudKeep;
         assert.strictEqual(simpleKeep.enabled, true);
         assert.strictEqual(byName.wocHudSize.enabled, true);
