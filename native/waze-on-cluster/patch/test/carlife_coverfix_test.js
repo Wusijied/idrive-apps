@@ -276,6 +276,9 @@ function runTick(rec) {
     ok('healthy boot with no mark + recmgr crashKey growth (5 -> 7) records unknown=1',
         stAfterCk.unknown === 1 && stAfterCk.fails === 0,
         JSON.stringify({ fails: stAfterCk.fails, unknown: stAfterCk.unknown }));
+    /* 5c 留下 unknown=1 和一个未确认的武装：清掉，免得下一个场景把它算成
+     * 「连续第二次没有记录」而直接关闭。 */
+    try { fs.unlinkSync(cf.STATE_FILE); } catch (e) {}
 
     /* 6. recmgr-seen gate: on a boot where recmgr has not loaded carlife's
      *    restart entry (the install boot — list newer than the boot), a fresh

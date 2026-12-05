@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+同步上游 0.14.27–0.14.29：开机恢复在正常开车和 Store 重启后保留补丁（CarPlay/Android Auto 开机失败阈值改为已验证 5 次、试用 3 次）；Android Auto 崩溃重启后保留触控和旋钮输入；按车机自身软件发布的位置读取仪表编码；不支持没有 vsomeip 3 的车机软件。CarLife 保持更严格的开机失败阈值（试用 1 次、已验证 2 次），并按上游方式用 recmgr 崩溃表识别没有关机记录的复位。
+
 ## 0.14.35
 
 新增 CarLife 关键帧自动采样：CarLife 出流后每 5 秒抓 1 帧完整 1920×720 关键帧，上限 5 分钟 / 60 帧 / 10 MB，存放在内存盘 `/run/waze-on-cluster/carlife-samples.h264`；保存日志时原样打进 `woc-logs-*.tar.gz`，便于离线分析裁切区域。这些帧是未脱敏的主屏画面（含地图与位置），分享日志包前请留意；`carlife_sample_path` 留空即关闭采样。
