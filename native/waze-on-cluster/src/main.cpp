@@ -644,7 +644,7 @@ int bench_pack(const Config &cfg, const char *path)
 void define_keys(Config *cfg)
 {
     cfg->define("fifo_path", "/run/waze-on-cluster/alt.h264");
-    cfg->define("carlife_sample_path", "/run/waze-on-cluster/carlife-samples.h264");
+    cfg->define("carlife_sample_path", "");
     cfg->define("carplay_group", "video");
     cfg->define("udp_port", "20557");
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
