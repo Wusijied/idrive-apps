@@ -81,6 +81,21 @@ assert.deepStrictEqual(fakeRender.layers.slice(2).map(layer => [layer.iw, layer.
     [prompts.turnWidth, prompts.turnHeight, 'bilinear'],
     [prompts.etaWidth, prompts.etaHeight, 'bilinear']
 ], 'smaller HUD prompt layers scale the original pixels smoothly');
+output.setPromptScale(110, 80, 120, 70);
+assert(fakeRender.changes.some(change => change.ref === 1 &&
+    change.changes.w === Math.round(prompts.turnWidth * 1.1) &&
+    change.changes.h === Math.round(prompts.turnHeight * 1.1)),
+    'cluster turn prompt scale changes its layer size');
+assert(fakeRender.changes.some(change => change.ref === 2 &&
+    change.changes.w === Math.round(prompts.etaWidth * 0.8) &&
+    change.changes.h === Math.round(prompts.etaHeight * 0.8)),
+    'cluster ETA prompt scale changes its layer size');
+assert(fakeRender.changes.some(change => change.ref === 3 &&
+    change.changes.w === 384 && change.changes.h === 96),
+    'HUD turn prompt scale changes its displayed size');
+assert(fakeRender.changes.some(change => change.ref === 4 &&
+    change.changes.w === Math.round(416 * 0.7) && change.changes.h === Math.round(52 * 0.7)),
+    'HUD ETA prompt scale changes its displayed size');
 fakeRender.frames.length = 0;
 output.update(route, font);
 assert.strictEqual(fakeRender.frames.length, 4, 'each panel and HUD overlay receives navigation pixels');
@@ -103,6 +118,10 @@ const engine = new HudEngine({
             this.clusterEtaOffsetX = clusterEtaX; this.clusterEtaOffsetY = clusterEtaY;
             this.hudTurnOffsetX = x; this.hudTurnOffsetY = y; this.hudEtaOffsetX = etaX; this.hudEtaOffsetY = etaY;
         },
+        setPromptScale(clusterTurn, clusterEta, turn, eta) {
+            this.clusterTurnScale = clusterTurn; this.clusterEtaScale = clusterEta;
+            this.hudTurnScale = turn; this.hudEtaScale = eta;
+        },
         update(state) { this.updates.push(state); },
         close() { this.closed = true; }
     })
@@ -120,11 +139,14 @@ assert.strictEqual(panelOutput.updates[panelOutput.updates.length - 1], null, 'n
 engine.settings({ cluster: 0, hud: 0, hud_simple: 0 });
 assert.strictEqual(panelOutput.closed, true, 'turning off both displays releases prompt layers');
 assert.strictEqual(engine.shouldRun(), false);
-engine.settings({ cluster: 0, hud: 1, hud_simple: 0, hud_turn_offset_x: 20, hud_eta_offset_y: -10 });
+engine.settings({ cluster: 0, hud: 1, hud_simple: 0, hud_turn_offset_x: 20, hud_eta_offset_y: -10,
+    hud_turn_scale_pct: 120, hud_eta_scale_pct: 80 });
 engine.handleNav(route);
 assert.strictEqual(panelOutput.panelEnabled, false);
 assert.strictEqual(panelOutput.hudEnabled, true, 'the regular HUD map enables HUD navigation overlays');
 assert.deepStrictEqual([panelOutput.hudTurnOffsetX, panelOutput.hudEtaOffsetY], [20, -10]);
+assert.deepStrictEqual([panelOutput.hudTurnScale, panelOutput.hudEtaScale], [120, 80],
+    'daemon forwards HUD prompt scale to overlay output');
 engine.settings({ cluster: 0, hud: 0, hud_simple: 1 });
 assert.strictEqual(engine.hudPromptsEnabled, false, 'structured HUD mode does not create duplicate overlays');
 engine.stop();

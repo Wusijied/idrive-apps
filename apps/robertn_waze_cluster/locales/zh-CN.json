@@ -88,6 +88,7 @@
     "{0} %": "{0}%",
     "Position: {0}": "位置：{0}",
     "Scale: {0}": "缩放：{0}",
+    "Opacity: {0}": "透明度：{0}",
     "Centre": "居中",
     "{0} px right": "向右 {0} px",
     "{0} px left": "向左 {0} px",
@@ -124,6 +125,7 @@
     "Turn indicator": "Turn indicator",
     "Arrival time": "Arrival time",
     "Cluster turn indicator": "仪表盘转向提示",
-    "Cluster arrival time": "仪表盘到达时间"
+    "Cluster arrival time": "仪表盘到达时间",
+    "Opacity: {0}": "Opacity: {0}"
   }
 }

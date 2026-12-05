@@ -187,7 +187,7 @@ function render(state, font, now) {
     var hasEta = rows.length > 0;
     if (hasEta) {
         rows.forEach(function(row, i) {
-            var y = 8 + i * 19;
+            var y = 7 + i * 14;
             eta.text(row[0], 18, y, 16, [180, 190, 200], 170);
             eta.text(row[1], 188, y, 18, [255, 255, 255], ETA_W - 206);
         });

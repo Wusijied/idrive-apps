@@ -255,6 +255,7 @@ class FakePatch extends LineServer {
             cluster_turn_offset_x: 0, cluster_turn_offset_y: 0, cluster_eta_offset_x: 0, cluster_eta_offset_y: 0,
             hud_turn_offset_x: 0, hud_turn_offset_y: 0, hud_eta_offset_x: 0, hud_eta_offset_y: 0,
             hud_turn_scale_pct: 100, hud_eta_scale_pct: 100, cluster_turn_scale_pct: 100, cluster_eta_scale_pct: 100,
+            hud_turn_opacity_pct: 100, hud_eta_opacity_pct: 100, cluster_turn_opacity_pct: 100, cluster_eta_opacity_pct: 100,
             hud_simple: 0, hud_simple_width_pct: 0, hud_simple_offset_x: 0, hud_simple_offset_y: 0, hud_simple_font_pct: 0, hud_simple_style: 1 };
         this.shared = null;
         this.own = {};
@@ -383,9 +384,14 @@ class FakePatch extends LineServer {
             turn: ['hud_turn_scale_pct'], eta: ['hud_eta_scale_pct'],
             'cluster-turn': ['cluster_turn_scale_pct'], 'cluster-eta': ['cluster_eta_scale_pct']
         };
+        const promptOpacityKeys = {
+            turn: ['hud_turn_opacity_pct'], eta: ['hud_eta_opacity_pct'],
+            'cluster-turn': ['cluster_turn_opacity_pct'], 'cluster-eta': ['cluster_eta_opacity_pct']
+        };
         const MAP = { cluster: ['cluster'], hud: ['hud'], 'hud-size': ['hud_width_pct'], 'hud-pos': ['hud_offset_x', 'hud_offset_y'],
             'hud-prompt-pos': promptKeys[msg.prompt],
             'hud-prompt-scale': promptScaleKeys[msg.prompt],
+            'hud-prompt-opacity': promptOpacityKeys[msg.prompt],
             'hud-simple-size': ['hud_simple_width_pct'], 'hud-simple-pos': ['hud_simple_offset_x', 'hud_simple_offset_y'],
             'hud-simple-font': ['hud_simple_font_pct'], 'hud-simple-style': ['hud_simple_style'],
             'hud-keep-shown': ['hud_keep_shown'], 'hud-fade': ['hud_edge_fade_pct'] };
@@ -417,6 +423,7 @@ class FakePatch extends LineServer {
         if (MAP[msg.cmd]) {
             const v = (msg.cmd === 'hud-pos' || msg.cmd === 'hud-simple-pos' || msg.cmd === 'hud-prompt-pos') ? [msg.hud_x, msg.hud_y]
                 : msg.cmd === 'hud-prompt-scale' ? [msg.hud_scale_pct]
+                : msg.cmd === 'hud-prompt-opacity' ? [msg.hud_opacity_pct]
                 : [(msg.cmd === 'hud-size' || msg.cmd === 'hud-simple-size') ? msg.hud_width_pct : msg.cmd === 'hud-simple-font' ? msg.hud_font_pct : msg.cmd === 'hud-simple-style' ? msg.style : msg.cmd === 'hud-fade' ? msg.hud_edge_fade_pct : msg.on];
             this.map = Object.assign({}, this.map);
             MAP[msg.cmd].forEach((k, i) => { this.map[k] = v[i]; });

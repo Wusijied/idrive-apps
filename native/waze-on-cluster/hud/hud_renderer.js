@@ -228,7 +228,7 @@
         var rows = tripRows(state);
         var labelSize = safeFont(15 * fs), valueSize = safeFont(17 * fs);
         rows.slice(0, 3).forEach(function(row, i) {
-            var rowY = y + i * 18;
+            var rowY = y + i * 14;
             s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(width * 0.48));
             s.text(row[1], safeX(x + width * 0.48), safeY(rowY), valueSize, WHITE, safeW(width * 0.52));
         });
@@ -920,7 +920,8 @@
         var dx = Number.isInteger(offset[0]) ? offset[0] : 0;
         var dy = Number.isInteger(offset[1]) ? offset[1] : 0;
         var scale = Number.isInteger(offset[2]) && offset[2] >= 70 && offset[2] <= 130 ? offset[2] / 100 : 1;
-        if (dx === 0 && dy === 0 && scale === 1) return pixels;
+        var opacity = Number.isInteger(offset[3]) && offset[3] >= 10 && offset[3] <= 100 ? offset[3] : 100;
+        if (dx === 0 && dy === 0 && scale === 1 && opacity === 100) return pixels;
         var copy = new Uint8Array(pixels);
         for (var y = top; y < bottom; y++) for (var x = 0; x < W; x++) {
             var p = (y * W + x) * 4;
@@ -942,6 +943,7 @@
                 var from = (Math.floor(sy) * W + Math.floor(sx)) * 4, to = (oy * W + ox) * 4;
                 pixels[to] = copy[from]; pixels[to + 1] = copy[from + 1];
                 pixels[to + 2] = copy[from + 2]; pixels[to + 3] = copy[from + 3];
+                if (opacity !== 100) pixels[to + 3] = Math.round(pixels[to + 3] * opacity / 100);
             }
         }
         return pixels;

@@ -176,6 +176,12 @@ function HudEngine(options) {
     this.hudEtaOffsetY = 0;
     this.hudTurnScalePct = 100;
     this.hudEtaScalePct = 100;
+    this.hudTurnOpacityPct = 100;
+    this.hudEtaOpacityPct = 100;
+    this.clusterTurnOpacityPct = 100;
+    this.clusterEtaOpacityPct = 100;
+    this.clusterTurnScalePct = 100;
+    this.clusterEtaScalePct = 100;
     this.hudFontPct = null;
     this.hudStyle = null;
     this.state = 'off';
@@ -252,6 +258,14 @@ HudEngine.prototype.updatePanelPrompts = function(state) {
         }
         if (typeof this.panelOutput.setPanelEnabled === 'function') this.panelOutput.setPanelEnabled(this.clusterPromptsEnabled);
         if (typeof this.panelOutput.setHudEnabled === 'function') this.panelOutput.setHudEnabled(this.hudPromptsEnabled);
+        if (typeof this.panelOutput.setPromptOpacity === 'function') {
+            this.panelOutput.setPromptOpacity(this.clusterTurnOpacityPct, this.clusterEtaOpacityPct,
+                this.hudTurnOpacityPct, this.hudEtaOpacityPct);
+        }
+        if (typeof this.panelOutput.setPromptScale === 'function') {
+            this.panelOutput.setPromptScale(this.clusterTurnScalePct, this.clusterEtaScalePct,
+                this.hudTurnScalePct, this.hudEtaScalePct);
+        }
         this.panelOutput.update(state, this.font);
     } catch (err) {
         this.log.warn('navigation prompts render failed: ' + (err && err.message ? err.message : String(err)));
@@ -285,6 +299,10 @@ HudEngine.prototype.status = function() {
         hud_simple_style: this.hudStyle,
         hud_turn_scale_pct: this.hudTurnScalePct,
         hud_eta_scale_pct: this.hudEtaScalePct,
+        hud_turn_opacity_pct: this.hudTurnOpacityPct,
+        hud_eta_opacity_pct: this.hudEtaOpacityPct,
+        cluster_turn_opacity_pct: this.clusterTurnOpacityPct,
+        cluster_eta_opacity_pct: this.clusterEtaOpacityPct,
         native_guidance: !!(this.nativeGuidance && this.nativeGuidance.available && this.nativeVerified),
         native_needs_lanes: false,
         validation: this.validation ? [this.validation.index + 1, scenarios.length] : null
@@ -321,13 +339,18 @@ HudEngine.prototype.settings = function(settings) {
     var prevClusterPrompts = this.clusterPromptsEnabled;
     var prevHudPrompts = this.hudPromptsEnabled;
     var prevPromptPositions = [this.clusterTurnOffsetX, this.clusterTurnOffsetY, this.clusterEtaOffsetX, this.clusterEtaOffsetY,
-        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY].join(',');
+        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
+        this.clusterTurnOpacityPct, this.clusterEtaOpacityPct,
+        this.hudTurnOpacityPct, this.hudEtaOpacityPct,
+        this.clusterTurnScalePct, this.clusterEtaScalePct,
+        this.hudTurnScalePct, this.hudEtaScalePct].join(',');
     var prevKeepShown = this.keepShown;
     var prevLayout = [this.hudWidthPct, this.hudOffsetX, this.hudOffsetY].join(',');
     var prevFont = this.hudFontPct;
     var prevStyle = this.hudStyle;
     var prevSimplePromptPositions = [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
-        this.hudTurnScalePct, this.hudEtaScalePct].join(',');
+        this.hudTurnScalePct, this.hudEtaScalePct,
+        this.hudTurnOpacityPct, this.hudEtaOpacityPct].join(',');
     this.clusterPromptsEnabled = !!settings && (settings.cluster === 1 || settings.cluster === true);
     this.hudPromptsEnabled = !!settings && settings.hud === 1 && settings.hud_simple !== 1;
     this.clusterTurnOffsetX = settings && Number.isInteger(settings.cluster_turn_offset_x) ? settings.cluster_turn_offset_x : 0;
@@ -338,8 +361,14 @@ HudEngine.prototype.settings = function(settings) {
     this.hudTurnOffsetY = settings && Number.isInteger(settings.hud_turn_offset_y) ? settings.hud_turn_offset_y : 0;
     this.hudEtaOffsetX = settings && Number.isInteger(settings.hud_eta_offset_x) ? settings.hud_eta_offset_x : 0;
     this.hudEtaOffsetY = settings && Number.isInteger(settings.hud_eta_offset_y) ? settings.hud_eta_offset_y : 0;
+    this.clusterTurnOpacityPct = settings && Number.isInteger(settings.cluster_turn_opacity_pct) ? settings.cluster_turn_opacity_pct : 100;
+    this.clusterEtaOpacityPct = settings && Number.isInteger(settings.cluster_eta_opacity_pct) ? settings.cluster_eta_opacity_pct : 100;
+    this.clusterTurnScalePct = settings && Number.isInteger(settings.cluster_turn_scale_pct) ? settings.cluster_turn_scale_pct : 100;
+    this.clusterEtaScalePct = settings && Number.isInteger(settings.cluster_eta_scale_pct) ? settings.cluster_eta_scale_pct : 100;
     this.hudTurnScalePct = settings && Number.isInteger(settings.hud_turn_scale_pct) ? settings.hud_turn_scale_pct : 100;
     this.hudEtaScalePct = settings && Number.isInteger(settings.hud_eta_scale_pct) ? settings.hud_eta_scale_pct : 100;
+    this.hudTurnOpacityPct = settings && Number.isInteger(settings.hud_turn_opacity_pct) ? settings.hud_turn_opacity_pct : 100;
+    this.hudEtaOpacityPct = settings && Number.isInteger(settings.hud_eta_opacity_pct) ? settings.hud_eta_opacity_pct : 100;
     if ((prevClusterPrompts && !this.clusterPromptsEnabled) || (prevHudPrompts && !this.hudPromptsEnabled)) {
         if (!this.clusterPromptsEnabled && !this.hudPromptsEnabled) this.closePanelPrompts();
     }
@@ -368,7 +397,8 @@ HudEngine.prototype.settings = function(settings) {
         this._changed();
     } else if (prevSupport !== this.supported || prevKeepShown !== this.keepShown || prevLayout !== nextLayout || prevFont !== this.hudFontPct || prevStyle !== this.hudStyle ||
         (prevSimplePromptPositions !== [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
-            this.hudTurnScalePct, this.hudEtaScalePct].join(','))) {
+            this.hudTurnScalePct, this.hudEtaScalePct,
+            this.hudTurnOpacityPct, this.hudEtaOpacityPct].join(','))) {
         if (this.output && prevKeepShown !== this.keepShown) this.output.setKeepShown(this.keepShown === true);
         if (this.output && prevLayout !== nextLayout && typeof this.output.setLayout === 'function') this.output.setLayout(this.layout());
         if ((prevFont !== this.hudFontPct || prevStyle !== this.hudStyle) && this.lastState && this.frame) this.draw(this.lastState, this.lastLabel);
@@ -381,7 +411,11 @@ HudEngine.prototype.settings = function(settings) {
         if (this.shouldRun() && !this.validation) this.tick();
     }
     var promptPositions = [this.clusterTurnOffsetX, this.clusterTurnOffsetY, this.clusterEtaOffsetX, this.clusterEtaOffsetY,
-        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY].join(',');
+        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
+        this.clusterTurnOpacityPct, this.clusterEtaOpacityPct,
+        this.hudTurnOpacityPct, this.hudEtaOpacityPct,
+        this.clusterTurnScalePct, this.clusterEtaScalePct,
+        this.hudTurnScalePct, this.hudEtaScalePct].join(',');
     if (prevPromptPositions !== promptPositions && this.panelOutput) this.updatePanelPrompts(this.lastState);
 };
 
@@ -499,7 +533,8 @@ HudEngine.prototype.draw = function(state, label) {
     if (!this.enabled || this.suspended) return;
     var key = JSON.stringify([state, label, this.hudFontPct, this.hudStyle,
         this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
-        this.hudTurnScalePct, this.hudEtaScalePct]);
+        this.hudTurnScalePct, this.hudEtaScalePct,
+        this.hudTurnOpacityPct, this.hudEtaOpacityPct]);
     if (this.drawKey === key) return;
     try {
         if (!this.font) {
@@ -507,8 +542,8 @@ HudEngine.prototype.draw = function(state, label) {
             this.font = this.fontLoader();
         }
         var pixels = renderer.render(state, this.font, label, this.hudFontPct, this.hudStyle,
-            [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudTurnScalePct],
-            [this.hudEtaOffsetX, this.hudEtaOffsetY, this.hudEtaScalePct]);
+            [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudTurnScalePct, this.hudTurnOpacityPct],
+            [this.hudEtaOffsetX, this.hudEtaOffsetY, this.hudEtaScalePct, this.hudEtaOpacityPct]);
         var frame = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
         var changed = !this.frame || !this.frame.equals(frame);
         this.drawKey = key;

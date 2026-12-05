@@ -124,6 +124,7 @@
     "Arrival time": "Arrival time",
     "Cluster turn indicator": "Cluster turn indicator",
     "Cluster arrival time": "Cluster arrival time",
-    "Scale: {0}": "Scale: {0}"
+    "Scale: {0}": "Scale: {0}",
+    "Opacity: {0}": "Opacity: {0}"
   }
 }

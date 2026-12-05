@@ -629,6 +629,28 @@
             }
           ]
         },
+        "106": {
+          "type": "button",
+          "name": "wocHudOpacity",
+          "properties": {
+            "Visible": {
+              "value": 1,
+              "type": "UInt"
+            },
+            "Focusable": {
+              "value": 3,
+              "type": "UInt"
+            }
+          },
+          "rows": [
+            {
+              "Text": {
+                "value": "Opacity",
+                "type": "Text"
+              }
+            }
+          ]
+        },
         "90": {
           "type": "label",
           "name": "wocHeadCarPlay",

@@ -131,6 +131,11 @@ const PROMPT_SCALE_KEYS = {
     'cluster-turn': 'cluster_turn_scale_pct', 'cluster-eta': 'cluster_eta_scale_pct'
 };
 const PROMPT_SCALE_PCTS = [70, 80, 90, 100, 110, 120, 130];
+const PROMPT_OPACITY_KEYS = {
+    turn: 'hud_turn_opacity_pct', eta: 'hud_eta_opacity_pct',
+    'cluster-turn': 'cluster_turn_opacity_pct', 'cluster-eta': 'cluster_eta_opacity_pct'
+};
+const PROMPT_OPACITY_PCTS = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10];
 const HUD_FADES = [0, 8, 15, 25];
 const HUD_FONT_PCTS = [100, 110, 120, 130, 140, 150, 90];
 /* how long a load waits for the render to show the stored settings */
@@ -1019,6 +1024,36 @@ class WazeClusterControl extends EventEmitter {
         this._write([[null, { cmd: 'hud-prompt-scale', prompt: target, hud_scale_pct: next }]]);
         this.emit('change');
     }
+    canOpacityHudPrompt(target) {
+        return !!PROMPT_OPACITY_KEYS[target] && this._promptSettings && this.canMoveHudPrompt(target);
+    }
+    hudPromptOpacity(target) {
+        const key = PROMPT_OPACITY_KEYS[target];
+        if (!key || !this._promptSettings) return null;
+        const value = this._askedPromptOpacity && this._askedPromptOpacity[target] != null
+            ? this._askedPromptOpacity[target] : this._promptSettings[key];
+        return Number.isInteger(value) && PROMPT_OPACITY_PCTS.includes(value) ? value : 100;
+    }
+    hudPromptOpacityText(target) {
+        const value = this.hudPromptOpacity(target);
+        return value == null ? t('Opacity: {0}', '—') : t('Opacity: {0}', t('{0} %', value));
+    }
+    cycleHudPromptOpacity(target) {
+        if (!this.canOpacityHudPrompt(target)) return;
+        const cur = this.hudPromptOpacity(target);
+        const next = PROMPT_OPACITY_PCTS[(PROMPT_OPACITY_PCTS.indexOf(cur) + 1) % PROMPT_OPACITY_PCTS.length];
+        if (!this._askedPromptOpacity) this._askedPromptOpacity = {};
+        this._askedPromptOpacity[target] = next;
+        clearTimeout(this._askedPromptOpacityTimer);
+        this._askedPromptOpacityTimer = setTimeout(() => {
+            this._askedPromptOpacity = null;
+            this.emit('change');
+        }, HUD_ASKED_MS);
+        const patch = {};
+        patch[PROMPT_OPACITY_KEYS[target]] = next;
+        this._write([[null, { cmd: 'hud-prompt-opacity', prompt: target, hud_opacity_pct: next }]]);
+        this.emit('change');
+    }
     _notePromptSettings(settings) {
         if (!settings || typeof settings !== 'object') return;
         this._promptSettings = settings;
@@ -1034,6 +1069,13 @@ class WazeClusterControl extends EventEmitter {
                 const asked = this._askedPromptScale[target];
                 const key = PROMPT_SCALE_KEYS[target];
                 if (asked != null && settings[key] === asked) delete this._askedPromptScale[target];
+            });
+        }
+        if (this._askedPromptOpacity) {
+            Object.keys(PROMPT_OPACITY_KEYS).forEach((target) => {
+                const asked = this._askedPromptOpacity[target];
+                const key = PROMPT_OPACITY_KEYS[target];
+                if (asked != null && settings[key] === asked) delete this._askedPromptOpacity[target];
             });
         }
     }
@@ -1683,7 +1725,7 @@ class WazeClusterControl extends EventEmitter {
                 this._noteInEffect();
                 this.emit('change');
             }
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-prompt-scale|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-prompt-scale|hud-prompt-opacity|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
                 if (msg.ev === 'hud-simple-reply') {
@@ -1731,5 +1773,5 @@ class WazeClusterControl extends EventEmitter {
 module.exports = {
     WazeClusterControl, LineSocket,
     RENDER_PATH, PATCH_PATH, PENDING_PATH, AA_PENDING_PATH, BOOT_ID_PATH,
-    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, PROMPT_SCALE_PCTS, renderCommands
+    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, PROMPT_SCALE_PCTS, PROMPT_OPACITY_PCTS, renderCommands
 };

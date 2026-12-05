@@ -119,6 +119,7 @@ const HUD_STYLE_NAME = 'wocHudStyle';
 const HUD_POS_NAME = 'wocHudPos';
 const HUD_POS_TARGET_NAME = 'wocHudPosTarget';
 const HUD_SCALE_NAME = 'wocHudScale';
+const HUD_OPACITY_NAME = 'wocHudOpacity';
 const HUD_MOVE_NAMES = { left: 'wocHudLeft', right: 'wocHudRight', up: 'wocHudUp', down: 'wocHudDown' };
 const HUD_CENTRE_NAME = 'wocHudCentre';
 const CAPTURE_NAME = 'wocCapture';
@@ -248,7 +249,7 @@ class WazeClusterApp extends OnlineApp {
             CARLIFE_STATUS_NAME, CARLIFE_ENABLE_NAME, CARLIFE_DISABLE_NAME, RESTART_NAME, GUIDE_NAME,
             HEAD_GENERAL_NAME, HEAD_HUD_NAME, SHOW_ON_NAME, PROFILE_NAME, PROFILE_STATUS_NAME, HUD_NAME, HUD_VALIDATION_NAME, HUD_KEEP_NAME, HUD_SIZE_NAME, HUD_FADE_NAME, HUD_FONT_NAME, HUD_STYLE_NAME, HUD_POS_NAME]
             .concat(Object.values(HUD_MOVE_NAMES), [HUD_CENTRE_NAME, CAPTURE_NAME, CAPTURE_STATUS,
-                HUD_SCALE_NAME, HUD_POS_TARGET_NAME, LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
+                HUD_SCALE_NAME, HUD_OPACITY_NAME, HUD_POS_TARGET_NAME, LOGS_NAME, LOGS_SAVE, LOGS_STATUS, LOGS_QR, LOGS_URL], LOGS_ROW_NAMES);
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
@@ -315,6 +316,7 @@ class WazeClusterApp extends OnlineApp {
         });
         Object.keys(HUD_MOVE_NAMES).forEach((dir) => this._bind(HUD_MOVE_NAMES[dir], () => this._control.moveHud(dir, this._hudMoveTarget)));
         this._bind(HUD_SCALE_NAME, () => this._control.cycleHudPromptScale(this._hudMoveTarget));
+        this._bind(HUD_OPACITY_NAME, () => this._control.cycleHudPromptOpacity(this._hudMoveTarget));
         this._bind(HUD_FADE_NAME, () => this._control.cycleHudFade());
         this._bind(HUD_FONT_NAME, () => this._control.cycleHudFont());
         this._bind(HUD_STYLE_NAME, () => this._control.cycleHudStyle());
@@ -599,6 +601,7 @@ class WazeClusterApp extends OnlineApp {
             [HEAD_HUD_NAME, t('HUD')],
             [HUD_MOVE_NAMES.left, t('Move left')], [HUD_MOVE_NAMES.right, t('Move right')], [HUD_MOVE_NAMES.up, t('Move up')],
             [HUD_MOVE_NAMES.down, t('Move down')], [HUD_CENTRE_NAME, t('Centre')], [HUD_SCALE_NAME, c.hudPromptScaleText(this._hudMoveTarget)],
+            [HUD_OPACITY_NAME, c.hudPromptOpacityText(this._hudMoveTarget)],
             [RESTART_NAME, t('Restart head unit')]].forEach(([name, text]) => this._write(name, text));
         this._write(STATUS_NAME, c.statusText());
         this._write(MAP_NAME, c.mapText());
@@ -680,6 +683,7 @@ class WazeClusterApp extends OnlineApp {
         Object.values(HUD_MOVE_NAMES).forEach((n) => this._setEnabled(n, canMove));
         this._setEnabled(HUD_CENTRE_NAME, c.canCentreHud(this._hudMoveTarget));
         this._setEnabled(HUD_SCALE_NAME, c.canScaleHudPrompt(this._hudMoveTarget));
+        this._setEnabled(HUD_OPACITY_NAME, c.canOpacityHudPrompt(this._hudMoveTarget));
     }
 
     _renderLogs() {
