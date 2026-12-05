@@ -19,6 +19,7 @@ var fakeLib = path.join(tmp, 'libcarlife_coverfix.so');
 var fakePasswd = path.join(tmp, 'passwd');
 var fakeSystemctl = path.join(tmp, 'systemctl');
 var fakeCmdline = path.join(tmp, 'cmdline');
+var fakeVsomeip3 = path.join(tmp, 'libvsomeip3.so.3');
 var recmgrConf = path.join(tmp, 'recmgr-restartlist.conf');
 var procStat = path.join(tmp, 'proc_stat');
 var bootIdFile = path.join(tmp, 'boot_id');
@@ -42,6 +43,7 @@ fs.writeFileSync(fakeSystemctl,
     'echo "User=cia_13005"\n',
     { mode: 0o755 });
 fs.writeFileSync(fakeCmdline, 'BOOT_IMAGE=/boot/vmlinuz hwvariant=HIGHF root=/dev/sda1\n');
+fs.writeFileSync(fakeVsomeip3, '');
 fs.writeFileSync(recmgrConf, '[Whitelist]\ncarlife\ncarplay\n[WhitelistExitSuccess]\ncarlife\ncarplay\n');
 fs.writeFileSync(procStat, 'cpu  1 2 3 4\nbtime ' + BOOT_SEC + '\n');
 fs.writeFileSync(bootIdFile, 'boot-1111\n');
@@ -56,6 +58,7 @@ process.env.WOC_SYSTEMCTL = fakeSystemctl;
 process.env.WOC_SIN_DIR = sinDir;
 process.env.WOC_PATCH_SOCK = path.join(shmDir, 'patch.sock');
 process.env.WOC_CMDLINE = fakeCmdline;
+process.env.WOC_VSOMEIP3 = fakeVsomeip3;
 process.env.WOC_RECOVERY_HEALTHY_MS = '50';
 process.env.WOC_RECMGR_CONF = recmgrConf;
 process.env.WOC_PROC_STAT = procStat;
