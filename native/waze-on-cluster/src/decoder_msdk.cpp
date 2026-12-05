@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
 #include "decoder_msdk.h"
+#include "auto_crop.h"
 #include "nal_reader.h"
 #include "log.h"
 #include "yuv_atlas.h"
@@ -239,6 +240,9 @@ struct Decoder::State {
     mfxSession session = nullptr;
     uint32_t out_w = 0, out_h = 0;   /* requested; 0 = the stream's size */
     SourceCrop crop;
+    AutoCropTracker auto_crop;
+    bool auto_crop_active = false;
+    bool auto_crop_failed = false;
     uint16_t seen_w = 0, seen_h = 0; /* the picture size last logged */
     /* The size of the sequence the last SPS started, as DecodeHeader reads
      * it; 0 x 0 when it could not. */
@@ -315,6 +319,8 @@ struct Decoder::State {
     bool skip(mfxFrameSurface1 *out, mfxSyncPoint sync, const FrameSink &cb);
     void use_part();
     bool reset_vpp(const OutputPart &p, std::string *why);
+    bool reset_vpp_in_crop(uint32_t cx, uint32_t cy, uint32_t cw, uint32_t ch, std::string *why);
+    void probe_auto_crop(mfxFrameSurface1 *in, const mfxFrameInfo &own);
     void refuse_part(const OutputPart &p, const std::string &why, bool reset);
     bool fail(const std::string &msg)
     {
@@ -545,9 +551,14 @@ bool Decoder::State::start(const AccessUnit &au)
     vpp.AsyncDepth = 1;
     vpp.IOPattern = MFX_IOPATTERN_IN_OPAQUE_MEMORY | MFX_IOPATTERN_OUT_SYSTEM_MEMORY;
     vpp.vpp.In = in;
+    const SourceCrop::Rule *rule = crop.find(in.CropW, in.CropH);
+    auto_crop_active = (rule != nullptr && rule->auto_crop);
+    auto_crop_failed = false;
+    if (auto_crop_active)
+        auto_crop.reset({rule->x, rule->y, rule->w, rule->h});
     const bool cropped = crop_picture(crop, &vpp.vpp.In.CropX, &vpp.vpp.In.CropY, &vpp.vpp.In.CropW, &vpp.vpp.In.CropH);
-    w = out_w ? out_w : cropped ? crop.w : in.CropW;
-    h = out_h ? out_h : cropped ? crop.h : in.CropH;
+    w = out_w ? out_w : (cropped && rule) ? rule->w : in.CropW;
+    h = out_h ? out_h : (cropped && rule) ? rule->h : in.CropH;
     full_w = w;
     full_h = h;
     part = part_refused = OutputPart();   /* VPP set up whole below; a part at the first picture */
@@ -777,22 +788,41 @@ bool Decoder::State::convert(mfxFrameSurface1 *in, mfxSyncPoint decoded, const F
     }
     CropRestore restore{in, in->Info};
     const mfxFrameInfo &own = restore.own;
-    const bool cropped = crop_picture(crop, &in->Info.CropX, &in->Info.CropY, &in->Info.CropW, &in->Info.CropH);
+    const SourceCrop::Rule *rule = crop.find(own.CropW, own.CropH);
+    const bool use_auto = auto_crop_active && !auto_crop_failed && rule && rule->auto_crop;
+    if (use_auto && !part.set() && auto_crop.should_probe())
+        probe_auto_crop(in, own);
+    bool cropped = false;
+    if (use_auto) {
+        const CropRect &ar = auto_crop.active();
+        in->Info.CropX = (mfxU16)(own.CropX + ar.x);
+        in->Info.CropY = (mfxU16)(own.CropY + ar.y);
+        in->Info.CropW = (mfxU16)ar.w;
+        in->Info.CropH = (mfxU16)ar.h;
+        cropped = true;
+    } else {
+        cropped = crop_picture(crop, &in->Info.CropX, &in->Info.CropY, &in->Info.CropW, &in->Info.CropH);
+    }
     if (own.CropW != seen_w || own.CropH != seen_h) {
         seen_w = own.CropW;
         seen_h = own.CropH;
-        if (cropped)
-            log_info("decoder: picture %ux%u, map from its %ux%u at %u,%u, to %ux%u", own.CropW, own.CropH, crop.w, crop.h,
-                     crop.x, crop.y, w, h);
-        else
+        if (use_auto) {
+            const CropRect &ar = auto_crop.active();
+            log_info("decoder: picture %ux%u, auto-crop %ux%u at %u,%u, to %ux%u", own.CropW, own.CropH, ar.w, ar.h,
+                     ar.x, ar.y, w, h);
+        } else if (cropped && rule) {
+            log_info("decoder: picture %ux%u, map from its %ux%u at %u,%u, to %ux%u", own.CropW, own.CropH, rule->w, rule->h,
+                     rule->x, rule->y, w, h);
+        } else {
             log_info("decoder: picture %ux%u, to %ux%u", own.CropW, own.CropH, w, h);
+        }
     }
     /* VPP was set up for one input rect. A picture of another (a compatible
      * sequence after a cropped one, or the reverse) is not converted: the
      * decoder restarts at this access unit, the path an incompatible
      * sequence takes, with a fresh session set up for its rect; never twice
      * in a row (RectRestarts). */
-    const bool other = check && rect_needs_reset(crop, vpp.vpp.In.CropW, vpp.vpp.In.CropH, own.CropW, own.CropH);
+    const bool other = !use_auto && check && rect_needs_reset(crop, vpp.vpp.In.CropW, vpp.vpp.In.CropH, own.CropW, own.CropH);
     if (rects.restart(other)) {
         if (!rect_restart)
             log_info("decoder: picture %ux%u needs another VPP input rect: restarting at this sequence", own.CropW, own.CropH);
@@ -932,6 +962,78 @@ bool Decoder::State::reset_vpp(const OutputPart &p, std::string *why)
     place_vout();
     have_last = false;
     return sts >= MFX_ERR_NONE;
+}
+
+/* Reconfigures VPP's input crop rect (keeping output size unchanged). Falls
+ * back to Close+Init if MFXVideoVPP_Reset rejects the rect change. */
+bool Decoder::State::reset_vpp_in_crop(uint32_t cx, uint32_t cy, uint32_t cw, uint32_t ch, std::string *why)
+{
+    mfxVideoParam par = vpp;
+    par.vpp.In.CropX = (mfxU16)cx;
+    par.vpp.In.CropY = (mfxU16)cy;
+    par.vpp.In.CropW = (mfxU16)cw;
+    par.vpp.In.CropH = (mfxU16)ch;
+    mfxStatus sts = MFXVideoVPP_Reset(session, &par);
+    if (sts < MFX_ERR_NONE) {
+        MFXVideoVPP_Close(session);
+        sts = MFXVideoVPP_Init(session, &par);
+        if (sts < MFX_ERR_NONE) {
+            *why = mfx_error("MFXVideoVPP_Init", sts);
+            return false;
+        }
+    }
+    vpp.vpp.In.CropX = par.vpp.In.CropX;
+    vpp.vpp.In.CropY = par.vpp.In.CropY;
+    vpp.vpp.In.CropW = par.vpp.In.CropW;
+    vpp.vpp.In.CropH = par.vpp.In.CropH;
+    return true;
+}
+
+/* Runs one silent full-frame VPP pass into vout[1-last] (never emitted to cb)
+ * to detect the largest map card (split-right / split-left / full-screen) and
+ * updates vpp's input crop rect when debounced. */
+void Decoder::State::probe_auto_crop(mfxFrameSurface1 *in, const mfxFrameInfo &own)
+{
+    std::string why;
+    if (!reset_vpp_in_crop(own.CropX, own.CropY, own.CropW, own.CropH, &why)) {
+        log_warn("decoder: auto-crop probe disabled for this sequence (%s)", why.c_str());
+        auto_crop_failed = true;
+        return;
+    }
+    mfxFrameSurface1 &out = vout[1 - last];
+    mfxSyncPoint sync = nullptr;
+    mfxStatus sts;
+    int busy = 0;
+    while ((sts = MFXVideoVPP_RunFrameVPPAsync(session, in, &out, nullptr, &sync)) == MFX_WRN_DEVICE_BUSY) {
+        if (++busy > kBusyRetries)
+            break;
+        usleep(1000);
+    }
+    bool detected = false;
+    bool non_map = false;
+    CropRect rect;
+    const char *kind = nullptr;
+    if (sts >= MFX_ERR_NONE && sync && MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs) == MFX_ERR_NONE) {
+        detected = detect_largest_card_crop(out.Data.Y, out.Data.Pitch, w, h,
+                                            own.CropW, own.CropH, full_w, full_h, &rect, &kind, &non_map);
+    }
+    const bool was_non_map = auto_crop.non_map();
+    if (auto_crop.observe(detected, rect, non_map)) {
+        const CropRect &ar = auto_crop.active();
+        log_info("decoder: auto-crop %ux%u -> %u,%u,%u,%u (%s)",
+                 own.CropW, own.CropH, ar.x, ar.y, ar.w, ar.h, kind ? kind : "card");
+        have_last = false;
+    }
+    if (auto_crop.non_map() != was_non_map) {
+        log_info(auto_crop.non_map()
+                     ? "decoder: auto-crop: floating nav banner detected, pausing cluster map (HUD sampling active)"
+                     : "decoder: auto-crop: map returned, resuming cluster map");
+    }
+    const CropRect &ar = auto_crop.active();
+    if (!reset_vpp_in_crop(own.CropX + ar.x, own.CropY + ar.y, ar.w, ar.h, &why)) {
+        log_warn("decoder: auto-crop restore failed (%s): disabling auto-crop for this sequence", why.c_str());
+        auto_crop_failed = true;
+    }
 }
 
 /* VPP cannot make part p: not asked again in this sequence, its pictures
@@ -1119,5 +1221,10 @@ crk::Spread Decoder::pack_us() const { return s_ ? s_->pack_us : crk::Spread(); 
 crk::Spread Decoder::vpp_us() const { return s_ ? s_->vpp_us : crk::Spread(); }
 
 bool Decoder::display_order() const { return s_ && s_->display_order; }
+
+bool Decoder::cluster_suppressed() const
+{
+    return s_ && s_->running && s_->auto_crop_active && !s_->auto_crop_failed && s_->auto_crop.non_map();
+}
 
 }  // namespace woc

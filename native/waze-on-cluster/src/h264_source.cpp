@@ -74,6 +74,18 @@ bool H264Source::start(const std::string &path, const std::string &group, const 
         *err = "open " + path + ": " + std::strerror(errno);
         return false;
     }
+#ifdef F_SETPIPE_SZ
+    /* CarLife 1920x720 IDR keyframes regularly exceed Linux's default 64 KB
+     * pipe buffer; enlarge the FIFO to 1 MB so non-blocking writers in
+     * carlife never truncate an IDR mid-frame with EAGAIN. */
+    int pipe_sz = fcntl(fd_, F_SETPIPE_SZ, 1024 * 1024);
+    if (pipe_sz < 0)
+        pipe_sz = fcntl(fd_, F_SETPIPE_SZ, 512 * 1024);
+    if (pipe_sz < 0)
+        pipe_sz = fcntl(fd_, F_SETPIPE_SZ, 256 * 1024);
+    if (pipe_sz > 0)
+        log_info("h264: %s pipe buffer set to %d KB", path.c_str(), pipe_sz / 1024);
+#endif
     if (pipe2(wake_, O_NONBLOCK | O_CLOEXEC) != 0) {
         *err = std::string("pipe2: ") + std::strerror(errno);
         close(fd_);

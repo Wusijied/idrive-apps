@@ -40,16 +40,22 @@
         raw = raw || {};
         var state = ['navigating', 'rerouting', 'arrived', 'inactive', 'cruising'].indexOf(raw.state) >= 0 ? raw.state : 'inactive';
         var showsAlerts = state === 'navigating' || state === 'cruising';
-        var light = raw.trafficLight;
-        var hasSeconds = light && Number.isInteger(light.seconds) && light.seconds >= 0 && light.seconds <= 99;
-        var yellowCaution = light && light.color === 'yellow' && light.seconds === null;
-        var trafficLight = showsAlerts && light && ['red', 'green', 'yellow'].indexOf(light.color) >= 0 &&
-            (hasSeconds || yellowCaution) ? {
+        function normalizeLight(light) {
+            if (!light || ['red', 'green', 'yellow'].indexOf(light.color) < 0) return null;
+            var hasSeconds = Number.isInteger(light.seconds) && light.seconds >= 0 && light.seconds <= 99;
+            var caution = (light.color === 'yellow' || light.color === 'green') && light.seconds === null;
+            if (!hasSeconds && !caution) return null;
+            return {
                 color: light.color,
                 seconds: hasSeconds ? light.seconds : null,
-                text: yellowCaution ? (text(light.text) || '注意') : '',
+                text: caution ? (text(light.text) || '注意') : '',
                 direction: ['left', 'right', 'straight'].indexOf(light.direction) >= 0 ? light.direction : null
-            } : null;
+            };
+        }
+        var trafficLights = showsAlerts && Array.isArray(raw.trafficLights) ?
+            raw.trafficLights.slice(0, 3).map(normalizeLight).filter(Boolean) : [];
+        var trafficLight = showsAlerts ? (normalizeLight(raw.trafficLight) || trafficLights[0] || null) : null;
+        if (trafficLight && !trafficLights.length) trafficLights = [trafficLight];
         var speedLimitKmh = showsAlerts && Number.isInteger(raw.speedLimitKmh) &&
             raw.speedLimitKmh > 0 && raw.speedLimitKmh <= 199 ? raw.speedLimitKmh : null;
         // 电子眼可带限速和距离，也可以只有抓拍文字。cameraBlink 控制图标或限速牌的亮灭。
@@ -62,7 +68,7 @@
             }
         }
         return { state: state, source: text(raw.source), currentRoad: text(raw.currentRoad),
-            trafficLight: trafficLight, speedLimitKmh: speedLimitKmh,
+            trafficLight: trafficLight, trafficLights: trafficLights, speedLimitKmh: speedLimitKmh,
             speedCamera: speedCamera, cameraBlink: !!speedCamera && raw.cameraBlink !== false,
             nextRoad: text(raw.nextRoad), instruction: text(raw.instruction), exitLabel: text(raw.exitLabel),
             direction: direction(raw.direction), distanceM: number(raw.distanceM),

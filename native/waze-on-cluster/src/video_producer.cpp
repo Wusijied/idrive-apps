@@ -31,6 +31,7 @@ const char *source_name(int s) { return s == kAvb ? "avb" : "udp"; }
 
 VideoProducer::VideoProducer(const VideoConfig &cfg)
     : cfg_(cfg), atlas_bytes_((size_t)cfg.tex_width * atlas_height(cfg.tex_height)),
+      carlife_sampler_(cfg.carlife_sample_path),
       change_(cfg.tex_width, cfg.tex_height), freeze_(cfg.freeze), pace_(cfg.picture_fps), picture_fps_(cfg.picture_fps)
 {
     rtp_sink_ = [this](const uint8_t *d, size_t n, bool end_of_au) { on_nal(d, n, end_of_au); };
@@ -426,6 +427,8 @@ void VideoProducer::feed_fifo(const uint8_t *data, size_t len, const char *sourc
 {
     probe_.record(data, len);
     const int64_t now = cld::now_ms();
+    if (wake_decode)
+        carlife_sampler_.push(data, len, now);
     std::vector<PendingLog> logs;
     {
         std::lock_guard<std::mutex> lock(decode_mutex_);
@@ -528,6 +531,7 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
     auto sink = [this](const VideoFrame &f) { on_decoded(f); };
     const bool ok = raw_nal ? decoder_.feed_nal(data, len, sink, &derr, end_of_au, picture)
                             : decoder_.feed(data, len, sink, &derr, end_of_au, picture);
+    cluster_suppressed_.store(decoder_.cluster_suppressed());
     const bool decoding = decoder_.decoding();
     if (ok && decoding == decoding_)
         return;

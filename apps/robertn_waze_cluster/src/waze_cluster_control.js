@@ -1177,7 +1177,7 @@ class WazeClusterControl extends EventEmitter {
     }
 
     _mapState() {
-        if ((!this._inEffect.carplay && !this._inEffect.androidAuto) || this.clusterOn() === false) {
+        if ((!this._inEffect.carplay && !this._inEffect.androidAuto && !this._inEffect.carlife) || this.clusterOn() === false) {
             return t('Off');
         }
         if (this.render.link !== 'up') {
@@ -1379,6 +1379,52 @@ class WazeClusterControl extends EventEmitter {
         return aa.state === 'patched' ? t('Patched') : aa.state === 'original' ? (aa.removed === 'user' ? t('Removed') : t('Not patched')) : t('Partly patched');
     }
 
+    /* ---- CarLife (live toggle, no head-unit restart needed) ---- */
+    carlife() {
+        const ps = this.patchStatus;
+        return this.connectedPatch() && ps && ps.carlife ? ps.carlife : null;
+    }
+
+    canEnableCarLife() {
+        const cl = this.carlife();
+        return !!cl && cl.present === true && !cl.recovered && cl.video !== true && !this.busy();
+    }
+
+    canDisableCarLife() {
+        const cl = this.carlife();
+        return !!cl && cl.present === true && cl.video === true && !this.busy();
+    }
+
+    enableCarLife() {
+        if (this.canEnableCarLife()) {
+            this.patch.send({ cmd: 'carlife-video', on: 1 });
+        }
+    }
+
+    disableCarLife() {
+        if (this.canDisableCarLife()) {
+            this.patch.send({ cmd: 'carlife-video', on: 0 });
+        }
+    }
+
+    carlifeStatusText() {
+        return t('Status: {0}', this._carlifeState());
+    }
+
+    _carlifeState() {
+        const cl = this.carlife();
+        if (!cl) {
+            return this.patch.link === 'down' ? t('Connecting…') : t('Unavailable');
+        }
+        if (cl.present !== true) {
+            return t('Not supported on this head unit');
+        }
+        if (cl.recovered) {
+            return t('Removed — head unit kept restarting');
+        }
+        return cl.video ? t('On') : t('Off');
+    }
+
     /* ---- CarPlay's Wi-Fi band ---- */
     /* '5' or '2.4' while CarPlay runs over Wi-Fi and patchd knows its band, else null. */
     wifiBand() {
@@ -1545,7 +1591,7 @@ class WazeClusterControl extends EventEmitter {
         this.ownSettings = null;    /* unknown */
         this._inFlight = 0;         /* map settings sent and not yet answered */
         this.patchStatus = null;     /* the patch daemon's last status while connected */
-        this._inEffect = { carplay: false, androidAuto: false };
+        this._inEffect = { carplay: false, androidAuto: false, carlife: false };
         this._cardAsked = null;      /* the turn card an aa-card change asked for, while it runs */
     }
 
@@ -1562,6 +1608,9 @@ class WazeClusterControl extends EventEmitter {
         if (aa && aa.state !== 'busy' && aa.state !== 'error') {
             this._inEffect.androidAuto = !aa.pending ? aa.state === 'patched'
                 : aa.runDpi !== undefined ? aa.runDpi !== null : this._inEffect.androidAuto;
+        }
+        if (ps.carlife) {
+            this._inEffect.carlife = ps.carlife.present === true && ps.carlife.video === true && !ps.carlife.recovered;
         }
     }
 
@@ -1628,7 +1677,13 @@ class WazeClusterControl extends EventEmitter {
             this._noteCardAsked(msg);
             this._wake();
             this.emit('change');
-        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
+        } else if (msg.ev === 'carlife-video-reply') {
+            if (msg.ok && msg.carlife && this.patchStatus) {
+                this.patchStatus = Object.assign({}, this.patchStatus, { carlife: msg.carlife });
+                this._noteInEffect();
+                this.emit('change');
+            }
+        } else if (/^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-prompt-scale|hud-simple|hud-simple-size|hud-simple-pos|hud-simple-font|hud-simple-style|hud-fade)-reply$/.test(msg.ev)) {
             if (!msg.ok) {
                 this._log.info(`patchd did not save the setting: ${msg.reason || 'refused'}`);
                 if (msg.ev === 'hud-simple-reply') {

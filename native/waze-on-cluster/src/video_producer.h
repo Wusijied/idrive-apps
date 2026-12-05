@@ -69,6 +69,7 @@
 
 #include "avb_source.h"
 #include "backlog.h"
+#include "carlife_sampler.h"
 #include "decoder_msdk.h"
 #include "freeze_watch.h"
 #include "frame_clock.h"
@@ -90,6 +91,7 @@ using crk::Spread;
 
 struct VideoConfig {
     std::string fifo_path;          /* the H.264 FIFO the sink patch points at (file:// mode) */
+    std::string carlife_sample_path; /* optional periodic keyframe dump for CarLife FIFO (empty disables) */
     std::string carplay_group;      /* group that may write the FIFO (carplay's) */
     uint16_t udp_port = 0;          /* local UDP sink port (udp:// mode); 0 disables */
     std::string avb_stream;         /* media-bus stream to join (avb mode); empty disables */
@@ -174,6 +176,9 @@ public:
     /* The newest decoded frame has no picture yet and gets one late
      * (picture_pace.h): at once when the rate goes up. */
     bool picture_pending() const { return paced_.load(); }
+    /* True while auto-crop detected a non-map screen (e.g. music player with
+     * floating nav banner), pausing cluster map output while keeping HUD active. */
+    bool cluster_suppressed() const { return cluster_suppressed_.load(); }
     /* When the last frame of the decode size was decoded; -1 for none. */
     int64_t last_frame_ms() const { return last_frame_ms_.load(); }
     /* The last minute's pictures of the decode size, how many of them
@@ -280,6 +285,7 @@ private:
     H264Source source_;
     UdpSource udp_source_;
     AvbSource avb_source_;
+    CarlifeSampler carlife_sampler_;
     FramingProbe probe_;
     RtpH264 rtp_;
     RtpH264::Sink rtp_sink_;   /* built once, so a packet allocates nothing */
@@ -354,6 +360,7 @@ private:
      * or no late picture was made. */
     std::atomic<uint64_t> paced_total_{0};
     uint64_t paced_seen_ = 0;            /* paced_total_ at the last take_paced (main thread) */
+    std::atomic<bool> cluster_suppressed_{false};
     std::atomic<int64_t> last_frame_ms_{-1};
     KeyframeWait keyframe_wait_;            /* main thread */
     std::string udp_status_, avb_status_, fifo_status_;   /* each source's state, for the probe report */

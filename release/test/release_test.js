@@ -112,10 +112,10 @@ test('a tool artifact keeps runsInSafeMode on the units that set it, and nothing
     assert.deepStrictEqual(m.units, [{ name: 'fixture-tool.service' }, { name: 'fixture-tool-boot.service', runsInSafeMode: true }]);
 });
 
-test('waze-on-cluster\'s units that put CarPlay and aapd back run in safe mode; the rest do not', () => {
+test('waze-on-cluster\'s units that put CarPlay, aapd and CarLife back run in safe mode; the rest do not', () => {
     const c = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'native', 'waze-on-cluster', 'component.json'), 'utf8'));
     assert.deepStrictEqual(c.units.filter((u) => u.runsInSafeMode === true).map((u) => u.name),
-        ['waze-on-cluster-boot.service', 'waze-on-cluster-aa-boot.service', 'waze-on-cluster-recovery.service']);
+        ['waze-on-cluster-boot.service', 'waze-on-cluster-aa-boot.service', 'waze-on-cluster-carlife-boot.service', 'waze-on-cluster-recovery.service']);
     assert.ok(c.units.every((u) => u.runsInSafeMode === undefined || u.runsInSafeMode === true));
 });
 
@@ -205,11 +205,12 @@ test('the Waze chain: app -> waze-on-cluster -> cluster-render and a hook-runnin
     // the deploy tool writes it; aapd's reads the env file of a start armed
     // in memory
     assert.deepStrictEqual(c.dropins.map((d) => [d.unit, d.name]),
-        [['var-opt-ro.service', '50-waze-on-cluster.conf'], ['carplay.service', '50-waze-on-cluster.conf'], ['aapd.service', '50-waze-on-cluster.conf']]);
+        [['var-opt-ro.service', '50-waze-on-cluster.conf'], ['carplay.service', '50-waze-on-cluster.conf'], ['aapd.service', '50-waze-on-cluster.conf'], ['carlife.service', '50-waze-on-cluster.conf']]);
     const woc = path.join(__dirname, '..', '..', 'native', 'waze-on-cluster');
     c.dropins.forEach((d) => assert.ok(fs.existsSync(path.join(woc, d.from)), d.from));
     assert.ok(/^SuccessExitStatus=SIGKILL$/m.test(fs.readFileSync(path.join(woc, c.dropins[1].from), 'utf8')));
     assert.ok(/^EnvironmentFile=-\/run\/woc-preload\/aapd\.env$/m.test(fs.readFileSync(path.join(woc, c.dropins[2].from), 'utf8')));
+    assert.ok(/^EnvironmentFile=-\/run\/woc-preload\/carlife\.env$/m.test(fs.readFileSync(path.join(woc, c.dropins[3].from), 'utf8')));
     assert.ok(fs.readFileSync(path.join(woc, 'patch', 'patchd.js'), 'utf8')
         .includes(`'/etc/systemd/system/${c.dropins[1].unit}.d/${c.dropins[1].name}'`));
     assert.deepStrictEqual(renderer.mguHmi, ['ID7', 'ID8'], 'the renderer serves iDrive 8 too');

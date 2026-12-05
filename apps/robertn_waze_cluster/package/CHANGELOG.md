@@ -13,6 +13,17 @@
 ## 0.6.42
 
 普通 HUD 地图现在也显示顶部转向提示和底部预计到达时间；在设置中可分别选择 HUD 地图、转向提示或到达时间并移动位置。
+## 0.6.44
+
+导航数据透传多盏方向红绿灯和绿灯「注意」，配合 waze-on-cluster 的简洁 HUD 多灯显示。
+
+## 0.6.43
+
+同步上游 0.6.21：Store 部署工具支持快速启动时，应用启动更快、占用内存更少；日志二维码库改为按需加载。
+
+## 0.6.42
+
+主页面新增 CarLife 独立分区，提供状态显示与「开启 / 关闭」双按钮，可免重启主机实时开关 CarLife 仪表盘地图投屏（需配套 `waze-on-cluster@0.14.34` 及以上版本）。
 
 ## 0.6.41
 
@@ -137,6 +148,10 @@
 普通 HUD 地图支持边缘羽化，默认关闭，可选轻度、中度和强度，并随驾驶员设置保存。
 
 HUD 简洁模式在左上角显示已确认的红绿灯倒计时，在左下角显示有数据的限速。停车验证增加三个场景。
+## 0.6.21
+
+Starts sooner and uses less memory once the Store's deploy tool builds it with a fast start: half the code to load, and its first steps run side by side.
+
 ## 0.6.20
 
 The app opens faster and uses less background CPU and memory by preparing the Logs QR code only when Logs is opened and backing off driver-profile checks when no user is signed in.

@@ -1,7 +1,7 @@
 {
   "id": "waze-on-cluster",
   "kind": "tool",
-  "version": "0.14.31",
+  "version": "0.14.39",
   "license": "GPL-3.0-or-later",
   "title": "R·Maps on cluster backend",
   "description": "Runs the cluster map in the background. It is installed with the R·Maps on cluster app, which you use to control it.",
@@ -36,6 +36,11 @@
     {
       "path": "woc-guidance",
       "from": "build/target/woc-guidance",
+      "mode": "0755"
+    },
+    {
+      "path": "woc-aa-relays",
+      "from": "build/target/woc-aa-relays",
       "mode": "0755"
     },
     {
@@ -96,6 +101,16 @@
     {
       "path": "libwocpatch.so",
       "from": "build/target/libwocpatch.so",
+      "mode": "0644"
+    },
+    {
+      "path": "libcarlife_coverfix.so",
+      "from": "build/target/libcarlife_coverfix.so",
+      "mode": "0644"
+    },
+    {
+      "path": "carlife_coverfix.js",
+      "from": "patch/carlife_coverfix.js",
       "mode": "0644"
     },
     {
@@ -283,6 +298,11 @@
       "runsInSafeMode": true
     },
     {
+      "name": "waze-on-cluster-carlife-boot.service",
+      "from": "systemd/waze-on-cluster-carlife-boot.service",
+      "runsInSafeMode": true
+    },
+    {
       "name": "waze-on-cluster-recovery.service",
       "from": "systemd/waze-on-cluster-recovery.service",
       "runsInSafeMode": true
@@ -338,6 +358,10 @@
       "target": "multi-user.target"
     },
     {
+      "unit": "waze-on-cluster-carlife-boot.service",
+      "target": "multi-user.target"
+    },
+    {
       "unit": "waze-on-cluster-recovery.service",
       "target": "multi-user.target"
     },
@@ -373,15 +397,22 @@
       "unit": "aapd.service",
       "name": "50-waze-on-cluster.conf",
       "from": "systemd/aapd.service.d/50-waze-on-cluster.conf"
+    },
+    {
+      "unit": "carlife.service",
+      "name": "50-waze-on-cluster.conf",
+      "from": "systemd/carlife.service.d/50-waze-on-cluster.conf"
     }
   ],
   "recmgr": [
     "carplay",
     "aapd",
+    "carlife",
     "waze-on-cluster",
     "waze-on-cluster-patchd",
     "waze-on-cluster-boot",
     "waze-on-cluster-aa-boot",
+    "waze-on-cluster-carlife-boot",
     "waze-on-cluster-recovery",
     "waze-on-cluster-capture",
     "waze-on-cluster-journal",

@@ -5,7 +5,7 @@
 #   make test                 host build + NAL, RTP, the SPS fields, the decoder
 #                             against a fake MSDK, receive queue and catch-up, stream health,
 #                             keyframe wait, the turn-box setting, the map's saved settings,
-#                             the opt-in settings, the map feed
+#                             the opt-in settings, aapd's input relay payloads, the map feed
 #                             against the shared renderer, the kit's tests, patcher,
 #                             the aapd locator on every build in AAPD_BIN and
 #                             AAPD_BINS, patchd patch/install activation/DLT/restart/driver profiles, the CarPlay
@@ -18,12 +18,13 @@
 #                             DLT capture against the firmware's own dlt-daemon,
 #                             libdlt, dlt-receive, dlt-control and /etc/dlt.conf,
 #                             in Docker
-#   make target               head-unit binary build/target/waze-on-cluster,
+#   make target               head-unit binaries build/target/waze-on-cluster
+#                             and woc-aa-relays,
 #                             built in Docker (Ubuntu 18.04 amd64: gcc 7.5,
 #                             glibc 2.27, the unit's libstdc++ ABI), linked
 #                             against stubs of the unit's libmfxhw64, libva,
-#                             libva-drm and the IAS AVB bridge, every import
-#                             checked
+#                             libva-drm, the IAS AVB bridge and libvsomeip3,
+#                             every import checked
 #
 # The map is drawn by the shared cluster renderer (CR, ../cluster-render),
 # whose client and kit are compiled in, and whose tree holds the log, the
@@ -51,7 +52,7 @@ VERSION := $(shell sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' component.json)
 
 # The capture, decode and map feed (own files), the kit's atlas, packing and
 # geometry, and the shared renderer's client.
-WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/freeze_watch.cpp src/alt_screen.cpp src/map_feed.cpp src/map_feeds.cpp src/atlas_scale.cpp src/control.cpp src/h264_source.cpp \
+WOC_SRC = src/main.cpp src/refused.cpp src/video_producer.cpp src/carlife_sampler.cpp src/freeze_watch.cpp src/alt_screen.cpp src/map_feed.cpp src/map_feeds.cpp src/atlas_scale.cpp src/control.cpp src/h264_source.cpp \
           src/guide_setting.cpp src/map_state.cpp src/opt_in.cpp \
           src/udp_source.cpp src/avb_source.cpp src/framing_probe.cpp src/rtp_h264.cpp src/sps_info.cpp \
           src/decoder_msdk.cpp src/nal_reader.cpp src/stream_health.cpp $(KIT)/map_geometry.cpp $(KIT)/yuv_atlas.cpp \
@@ -67,7 +68,7 @@ CPP_TESTS = $(BUILD)/host/nal_reader_test $(BUILD)/host/rtp_h264_test $(BUILD)/h
 		$(BUILD)/host/stream_health_test $(BUILD)/host/source_crop_test \
 		$(BUILD)/host/map_rect_test $(BUILD)/host/guide_setting_test $(BUILD)/host/decoder_test \
 		$(BUILD)/host/map_state_test $(BUILD)/host/opt_in_test $(BUILD)/host/atlas_scale_test $(BUILD)/host/sps_info_test \
-		$(BUILD)/host/picture_pace_test
+		$(BUILD)/host/picture_pace_test $(BUILD)/host/aa_relays_test $(BUILD)/host/carlife_coverfix_test $(BUILD)/host/carlife_sampler_test
 # The control socket (accept4) and the producer (pipe2) are Linux's: built and run on Linux only
 # (make test-x86).
 LINUX_TESTS = $(if $(filter Linux,$(shell uname -s)),$(BUILD)/host/refused_test $(BUILD)/host/video_producer_test)
@@ -93,7 +94,7 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery \
-	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit
+	recovery_lock recmgr_list carlife_coverfix inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit coding
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node:
@@ -139,19 +140,19 @@ test-firmware:
 	@test -n "$(ROOTFS)" || { echo "set ROOTFS (a copy of the unit's root file system)"; exit 2; }
 	sh patch/test/firmware/run.sh "$(ROOTFS)"
 
-$(BUILD)/host/source_crop_test: test/source_crop_test.cpp src/source_crop.h
+$(BUILD)/host/source_crop_test: test/source_crop_test.cpp src/source_crop.h src/auto_crop.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/source_crop_test.cpp
 
 # The decoder against a fake MSDK and libva.
 DEC_SRC = test/decoder_test.cpp test/fake_msdk.cpp src/decoder_msdk.cpp src/nal_reader.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
-$(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/source_crop.h src/map_rect.h src/nal_reader.h src/bit_reader.h \
+$(BUILD)/host/decoder_test: $(DEC_SRC) test/fake_msdk.h src/decoder_msdk.h src/source_crop.h src/auto_crop.h src/map_rect.h src/nal_reader.h src/bit_reader.h \
 		$(KIT)/yuv_atlas.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -I$(CR)/src -Iabi/include -o $@ $(DEC_SRC) -lpthread
 
 # The producer's picture pace against the fake MSDK, over its UDP source and FIFO.
-VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
+VP_SRC = test/video_producer_test.cpp test/fake_msdk.cpp src/video_producer.cpp src/carlife_sampler.cpp src/decoder_msdk.cpp src/nal_reader.cpp \
          src/rtp_h264.cpp src/framing_probe.cpp src/sps_info.cpp src/stream_health.cpp src/freeze_watch.cpp \
          src/h264_source.cpp src/udp_source.cpp src/avb_source.cpp $(KIT)/yuv_atlas.cpp $(CR)/src/log.cpp
 $(BUILD)/host/video_producer_test: $(VP_SRC) $(wildcard src/*.h) test/fake_msdk.h $(KIT)/yuv_atlas.h $(KIT)/frame_clock.h
@@ -255,7 +256,7 @@ target:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s -j$(JOBS) BUILD=$(BUILD) CR=/cr target-in-docker
 
-target-in-docker: $(T)/waze-on-cluster $(T)/woc-guidance $(T)/libwocpatch.so
+target-in-docker: $(T)/waze-on-cluster $(T)/woc-guidance $(T)/woc-aa-relays $(T)/libwocpatch.so $(T)/libcarlife_coverfix.so
 
 # The in-memory carplay patch (preload/wocpatch.c, PATCH.md "In memory"):
 # C, no C++ runtime, libc and libdl only; exports only the open functions its
@@ -269,6 +270,12 @@ $(T)/libwocpatch.so: preload/wocpatch.c
 	@mkdir -p $(@D)
 	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 	strip --strip-unneeded $@
+
+$(T)/libcarlife_coverfix.so: preload/carlife_coverfix.c preload/carlife_coverfix.syms.allow
+	@mkdir -p $(@D)
+	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
+	strip --strip-unneeded $@
+	$(PYTHON) tools/woc_abi.py check-syscalls $@ preload/carlife_coverfix.syms.allow
 
 # The library against a test program, in the unit's toolchain image.
 test-preload:
@@ -351,9 +358,31 @@ $(T)/woc-guidance: src/guidance_bridge.cpp $(T)/stub/libvsomeip3.so.3
 	g++ $(CXXFLAGS) -isystem $(CR)/dcsm/third_party/vsomeip/interface -pthread -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -o $@ $^
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
 
+# Frees aapd's input relays at the HMI (src/aa_relays.cpp), against the
+# shared renderer's vsomeip headers and a stub of the unit's libvsomeip3.
+RELAYS_FLAGS = $(filter-out -g,$(CXXFLAGS)) -g0 -Os -mtune=intel -fvisibility=hidden -ffunction-sections -fdata-sections \
+	-isystem $(CR)/dcsm/third_party/vsomeip/interface -pthread
+
+$(T)/woc-aa-relays: src/aa_relays.cpp src/aa_relays.h $(T)/stub/libvsomeip3.so.3
+	g++ $(RELAYS_FLAGS) $(WOC_LINK) -o $@ src/aa_relays.cpp $(T)/stub/libvsomeip3.so.3
+	strip $@
+	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols
+
+$(BUILD)/host/aa_relays_test: test/aa_relays_test.cpp src/aa_relays.h
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -o $@ test/aa_relays_test.cpp
+
 clean:
 	rm -rf $(BUILD)
 
 $(BUILD)/host/atlas_scale_test: test/atlas_scale_test.cpp src/atlas_scale.cpp src/atlas_scale.h $(KIT)/yuv_atlas.cpp $(KIT)/yuv_atlas.h
 	mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -Isrc -I$(KIT) -o $@ test/atlas_scale_test.cpp src/atlas_scale.cpp $(KIT)/yuv_atlas.cpp -lpthread
+
+$(BUILD)/host/carlife_coverfix_test: test/carlife_coverfix_test.c preload/carlife_coverfix.c
+	mkdir -p $(@D)
+	cc -std=gnu99 -O2 -g -Wall -Wextra -Werror -DWOC_COVERFIX_TEST -o $@ test/carlife_coverfix_test.c preload/carlife_coverfix.c
+
+$(BUILD)/host/carlife_sampler_test: test/carlife_sampler_test.cpp src/carlife_sampler.cpp src/carlife_sampler.h src/nal_reader.cpp src/nal_reader.h src/bit_reader.h $(CR)/src/log.cpp
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -Isrc -I$(CR)/src -o $@ test/carlife_sampler_test.cpp src/carlife_sampler.cpp src/nal_reader.cpp $(CR)/src/log.cpp -lpthread

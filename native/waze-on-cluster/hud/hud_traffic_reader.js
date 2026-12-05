@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const { promisify } = require('util');
-const { recognizeBaiduTrafficLight } = require('./hud_baidu_traffic_light.js');
+const { recognizeBaiduTrafficLights } = require('./hud_baidu_traffic_light.js');
 const { recognizeBaiduSpeedLimit, recognizeBaiduWhiteSigns, recognizeBaiduCameraText } = require('./hud_baidu_speed_limit.js');
 
 const open = promisify(fs.open), fstat = promisify(fs.fstat);
@@ -55,6 +55,7 @@ class HudTrafficReader {
         this.staleLogged = false;
         this.firstAllowed = firstAllowed;
         this.pendingLight = null;
+        this.pendingLights = [];
         this.pendingLimit = null;
         this.pendingCamera = null;
         this.shown = null;
@@ -72,6 +73,7 @@ class HudTrafficReader {
     // 帧过期：清掉识别结果，每段过期只记一次日志（含帧龄），之后按 result() 返回。
     stale(stamp) {
         this.pendingLight = this.pendingLimit = this.pendingCamera = this.shown = null;
+        this.pendingLights = [];
         if (!this.staleLogged) {
             this.staleLogged = true;
             this.log.warn('traffic frame: frame age ' + (this.clock() - stamp) + ' ms, no newer frame since stamp ' + stamp);
@@ -81,7 +83,7 @@ class HudTrafficReader {
 
     async read() {
         const now = this.clock();
-        if (now - this.stamp >= FRESH) this.pendingLight = this.pendingLimit = this.pendingCamera = this.shown = null;
+        if (now - this.stamp >= FRESH) { this.pendingLight = this.pendingLimit = this.pendingCamera = this.shown = null; this.pendingLights = []; }
         if (now < this.nextPoll || now < this.nextParse || this.reading) return this.result(now);
         this.nextPoll = now + POLL;
         const generation = this.generation;
@@ -118,33 +120,50 @@ class HudTrafficReader {
                 this.log.info('traffic frame: fresh again at stamp ' + stamp);
             }
             this.nextParse = now + INTERVAL;
-            const observed = recognizeBaiduTrafficLight(bytes, WIDTH, HEIGHT, 0, false);
-            this.diagnostic('info', observed ? ('recognized ' + observed.color + ' ' + (observed.seconds === null ? (observed.text || 'caution') : (observed.seconds + 's')) + ' at stamp ' + stamp) : 'recognizer found no traffic-light card');
+            const observedList = recognizeBaiduTrafficLights(bytes, WIDTH, HEIGHT, 0, true);
+            const observed = observedList.length ? observedList[0] : null;
+            const formatLight = (l) => (l.direction ? l.direction + ' ' : '') + l.color + ' ' + (l.seconds === null ? (l.text || 'caution') : (l.seconds + 's'));
+            this.diagnostic('info', observedList.length ? ('recognized ' + observedList.map(formatLight).join(', ') + ' at stamp ' + stamp) : 'recognizer found no traffic-light card');
             const signs = recognizeBaiduWhiteSigns(bytes, WIDTH, HEIGHT, 0);
             const limit = signs.signKmh !== null ? signs.signKmh : recognizeBaiduSpeedLimit(bytes, WIDTH, HEIGHT, 0);
             const camera = signs.cameraKmh !== null ? signs.cameraKmh :
                 limit === null && recognizeBaiduCameraText(bytes, WIDTH, HEIGHT, 0) ? 'text' : null;
-            const previous = this.pendingLight;
-            // 过期或有歧义即留白，不从旧值自行递减；黄灯“注意”无倒计时需连续两帧确认。
-            const sameWindow = observed && previous && stamp > this.stamp && stamp - this.stamp < FRESH && observed.color === previous.color;
-            const validStep = sameWindow && (
-                (observed.seconds === null && previous.seconds === null) ||
-                (observed.seconds !== null && previous.seconds !== null && observed.seconds <= previous.seconds &&
-                    previous.seconds - observed.seconds <= Math.ceil((stamp - this.stamp) / 1000))
-            );
+            const prevList = this.pendingLights || [];
+            // 过期或有歧义即留白，不从旧值自行递减；无倒计时“注意”需连续两帧确认。
+            // 多灯场景逐盏按方向（或同长度同槽位）配对确认，单灯变色不连坐清空其他方向灯。
             const freshPair = stamp > this.stamp && stamp - this.stamp < FRESH;
-            this.shown = {
-                trafficLight: validStep ? observed : null,
+            const maxDrop = freshPair ? Math.ceil((stamp - this.stamp) / 1000) : 0;
+            const confirmed = [];
+            if (freshPair && observedList.length && prevList.length) {
+                for (let i = 0; i < observedList.length; i++) {
+                    const cur = observedList[i];
+                    let prev = null;
+                    if (cur.direction) {
+                        prev = prevList.find(p => p.direction === cur.direction) || null;
+                    }
+                    if (!prev && observedList.length === prevList.length) prev = prevList[i];
+                    if (!prev || cur.color !== prev.color) continue;
+                    const stepOk = (cur.seconds === null && prev.seconds === null) ||
+                        (cur.seconds !== null && prev.seconds !== null && cur.seconds <= prev.seconds &&
+                            prev.seconds - cur.seconds <= maxDrop);
+                    if (stepOk) confirmed.push(cur);
+                }
+            }
+            const shown = {
+                trafficLight: confirmed.length ? confirmed[0] : null,
                 speedLimitKmh: freshPair && limit === this.pendingLimit ? limit : null,
                 // 电子眼要连续两帧读到同一种提示才显示；距离用最新读数。
                 speedCamera: freshPair && camera !== null && camera === this.pendingCamera ?
                     (camera === 'text' ? { textOnly: true } : { limitKmh: camera, distanceM: signs.cameraDistanceM }) : null
             };
+            if (confirmed.length > 1) shown.trafficLights = confirmed;
+            this.shown = shown;
             if (camera !== this.pendingCamera) {
                 const label = camera === 'text' ? 'text only' : camera + ' km/h';
                 this.log.info('traffic frame: ' + (camera === null ? 'speed camera card gone' : 'speed camera card ' + label + ' at stamp ' + stamp));
             }
             this.pendingLight = observed;
+            this.pendingLights = observedList;
             this.pendingLimit = limit;
             this.pendingCamera = camera;
             this.stamp = stamp;
@@ -154,6 +173,7 @@ class HudTrafficReader {
                 this.aliveStamp = 0;
                 this.staleLogged = false;
                 this.pendingLight = this.pendingLimit = this.pendingCamera = this.shown = null;
+                this.pendingLights = [];
                 this.diagnostic('warn', err && err.message ? err.message : String(err));
             }
             return null;

@@ -10,6 +10,10 @@ against the real exports, which that tool filters to ramses only.
         fail if BINARY imports a symbol starting with any prefix P that the
         given .symbols lists (the unit libraries' exports) do not provide
 
+    woc_abi.py check-syscalls BINARY ALLOWFILE
+        fail if BINARY imports any symbol whose bare name is not listed in
+        ALLOWFILE (the carlife seccomp allow list)
+
 A .symbols line is "name", or "name TYPE size" (TYPE/size ignored here). A
 versioned name "MFXInit@@LIBMFX_1.0" is compared on its bare name, because an
 undefined import records the bare name plus a separate version.
@@ -49,10 +53,38 @@ def check_imports(binary, prefixes, symbol_paths):
     return 0
 
 
+def check_syscalls(binary, allow_path):
+    """Fail if BINARY imports any symbol not in allow_path. For the carlife
+    LD_PRELOAD library: carlife installs a seccomp whitelist whose default
+    action is SECCOMP_RET_KILL_THREAD (SIGSYS), so any libc call reaching a
+    syscall outside that whitelist (e.g. msync, fchmod) silently kills carlife's
+    thread and reboots the head unit. The allow list is the set of imports whose
+    syscalls are whitelisted (or that run only before seccomp is installed, or
+    make no syscall); every name is reviewed against carlife's filter."""
+    from elftools.elf.elffile import ELFFile
+    allowed = load_symbols([allow_path])
+    e = ELFFile(open(binary, 'rb'))
+    dynsym = list(e.get_section_by_name('.dynsym').iter_symbols())
+    imports = sorted({bare(s.name) for s in dynsym
+                      if s['st_shndx'] == 'SHN_UNDEF' and s.name})
+    problems = [name for name in imports if name not in allowed]
+    for name in problems:
+        print('FAIL  %s imports %s, not in carlife\'s seccomp allow list (%s); '
+              'a syscall carlife\'s filter does not permit kills the thread with '
+              'SIGSYS. Review against carlife\'s whitelist before allowing it.'
+              % (binary, name, allow_path))
+    if problems:
+        return 1
+    print('OK    %s: %d imports, all in carlife\'s seccomp allow list' % (binary, len(imports)))
+    return 0
+
+
 def main(argv):
     if len(argv) >= 5 and argv[1] == 'check-imports' and argv[3] == '--prefix' and '--' in argv:
         sep = argv.index('--')
         return check_imports(argv[2], argv[4:sep], argv[sep + 1:])
+    if len(argv) == 4 and argv[1] == 'check-syscalls':
+        return check_syscalls(argv[2], argv[3])
     print(__doc__)
     return 2
 

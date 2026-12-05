@@ -234,6 +234,7 @@ int serve(Config cfg)
     load_features(&cfg, cfg.str("features_file"));
     VideoConfig vc;
     vc.fifo_path = cfg.str("fifo_path");
+    vc.carlife_sample_path = cfg.str("carlife_sample_path");
     vc.carplay_group = cfg.str("carplay_group");
     vc.udp_port = (uint16_t)cfg.num("udp_port");
     vc.avb_stream = cfg.str("avb_stream");
@@ -248,6 +249,10 @@ int serve(Config cfg)
     }
     if (const char *why = parse_source_crop(cfg.str("src_crop"), &vc.src_crop))
         log_warn("src_crop = %s is ignored: %s; the whole picture is the map", cfg.str("src_crop").c_str(), why);
+    if (!cfg.str("carlife_src_crop").empty()) {
+        if (const char *why = add_source_crop(cfg.str("carlife_src_crop"), &vc.src_crop))
+            log_warn("carlife_src_crop = %s is ignored: %s", cfg.str("carlife_src_crop").c_str(), why);
+    }
     struct Range { const char *key; long lo, hi; } ranges[] = {
         {"dirty_threshold", 0, 64}, {"dirty_settle_ms", 0, 3600000}, {"tex_level_bits", 0, 3},
         {"target_fps", 0, 60},      {"picture_fps", 0, 60},          {"pan_blocks", 0, 1},
@@ -372,7 +377,7 @@ int serve(Config cfg)
     Picture last_picture = Picture::None;
     AltScreen::State alt_state = AltScreen::Unknown;
     int64_t alt_read_ms = 0, next_hud_sample_ms = 0;
-    bool sample_hud = false, hud_selected = false;
+    bool sample_hud = false, hud_selected = false, was_hud_stream_active = false;
     bool hud_disconnect_published = false;
     int hud_sample_log = 0;   /* 0: none yet, 1: ok, -1: failed */
     struct stat map_stamp = {};
@@ -435,18 +440,20 @@ int serve(Config cfg)
             else
                 feed.offer(&frame, id, now);
         }
-        if (now - alt_read_ms >= 1000) {
+        const bool poll_alt = (now - alt_read_ms >= 1000);
+        if (poll_alt) {
             const AltScreen::State s = cfg.num("alt_screen_port") ? alt.read() : AltScreen::Unknown;
             if (s != alt_state)
                 log_info("CarPlay's alternate-screen connection: %s",
                          s == AltScreen::Connected ? "connected" : s == AltScreen::Absent ? "absent" : "not readable");
             alt_state = s;
-            if (s == AltScreen::Connected)
-                hud_disconnect_published = false;
-            else if (s == AltScreen::Absent && !hud_disconnect_published && hud_sample_size && oap_gid != (gid_t)-1)
-                hud_disconnect_published = save_hud_sample({}, oap_gid, (uint64_t)now);
-            sample_hud = false;
-            if (hud_sample_size && oap_gid != (gid_t)-1 && alt_state == AltScreen::Connected) {
+            alt_read_ms = now;
+        }
+        const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
+        const bool hud_stream_active = (alt_state == AltScreen::Connected || live);
+        if (hud_stream_active) {
+            hud_disconnect_published = false;
+            if (hud_sample_size && oap_gid != (gid_t)-1 && (poll_alt || !was_hud_stream_active)) {
                 struct stat stamp;
                 if (stat(map_state_path.c_str(), &stamp) == 0) {
                     if (stamp.st_dev != map_stamp.st_dev || stamp.st_ino != map_stamp.st_ino ||
@@ -457,15 +464,20 @@ int serve(Config cfg)
                     sample_hud = hud_selected;
                 } else {
                     map_stamp = {};
+                    sample_hud = false;
                 }
             }
-            alt_read_ms = now;
+        } else {
+            sample_hud = false;
+            if (alt_state == AltScreen::Absent && !hud_disconnect_published && hud_sample_size && oap_gid != (gid_t)-1)
+                hud_disconnect_published = save_hud_sample({}, oap_gid, (uint64_t)now);
         }
-        const bool live = liveness.live(alt_state, producer.last_frame_ms(), now);
+        was_hud_stream_active = hud_stream_active;
         const VideoProducer::StreamState st = producer.update_live(live, now);
         const bool map_wants_frames = feed.wants_frames();
         producer.set_pictures(map_wants_frames || sample_hud);
-        feed.set_stream(live, st.frozen, st.picture);
+        const Picture cluster_pic = producer.cluster_suppressed() ? Picture::Blank : st.picture;
+        feed.set_stream(live, st.frozen, cluster_pic);
         feed.set_picture_coming(producer.picture_pending());
         const bool renderer_ev = feed.poll(now, p, feed_fds_from);
         if (feed.fps_cap() != fps_cap) {
@@ -633,12 +645,14 @@ int bench_pack(const Config &cfg, const char *path)
 void define_keys(Config *cfg)
 {
     cfg->define("fifo_path", "/run/waze-on-cluster/alt.h264");
+    cfg->define("carlife_sample_path", "");
     cfg->define("carplay_group", "video");
     cfg->define("udp_port", "20557");
     cfg->define("avb_stream", "media_transport.avb_streaming.15");
     cfg->define("drm_device", "/dev/dri/renderD128");
     cfg->define("tex_size", "1088x480");
     cfg->define("src_crop", "");
+    cfg->define("carlife_src_crop", "");
     cfg->define("map_rect", "");
     cfg->define("dirty_threshold", "8");
     cfg->define("dirty_settle_ms", "1000");
@@ -698,8 +712,11 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
 
     if (i == argc) {
-        /* Before any source, decoder or renderer connection. */
-        const std::string why = head_unit_refused();
+        /* Before any source, decoder or renderer connection. The map needs
+         * the iDrive 7 renderer, which links libvsomeip3. */
+        std::string why = head_unit_refused();
+        if (why.empty())
+            why = head_unit_vsomeip3_refused();
         return why.empty() ? serve(cfg) : serve_refused(cfg, why);
     }
     if (i + 2 == argc && !std::strcmp(argv[i], "bench-pack"))

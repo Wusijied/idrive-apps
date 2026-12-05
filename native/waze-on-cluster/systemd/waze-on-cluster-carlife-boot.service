@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=waze-on-cluster boot check: arm the CarLife cover fix in memory for carlife's start, or leave carlife stock on failure
+RequiresMountsFor=/var/opt
+After=local-fs.target
+# carlife.service (WantedBy=late.target, after multi-user.target) starts only
+# once this has finished, failed or timed out; it does not require it.
+Before=carlife.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/node /var/opt/waze-on-cluster/current/carlife_coverfix.js boot
+TimeoutStartSec=75
+TimeoutStopSec=75
+KillMode=mixed
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 mlurker@gmail.com
 #include "source_crop.h"
+#include "auto_crop.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +99,83 @@ int main()
     expect(rr.warn() && !rr.warn(), "with one warning");
     expect(!rr.restart(false), "a picture that fits");
     expect(rr.restart(true), "then a size change restarts again (android auto, carplay, android auto)");
+
+    /* Multiple rules: Android Auto (1280x720) + CarLife (1920x720), while
+     * CarPlay (1088x480) passes through untouched. */
+    SourceCrop multi;
+    expect(parse_source_crop("1280x720:0,0,1280,564", &multi) == nullptr, "multi: base AA rule");
+    expect(woc::add_source_crop("1920x720:796,24,1076,536", &multi) == nullptr, "multi: add CarLife rule");
+    expect(multi.count == 2 && multi.applies(1280, 720) && multi.applies(1920, 720) && !multi.applies(1088, 480),
+           "multi: applies to both AA and CarLife only");
+    Pic m_aa = {0, 0, 1280, 720}, m_cl = {0, 0, 1920, 720}, m_cp = {0, 0, 1088, 480};
+    expect(crop_picture(multi, &m_aa.x, &m_aa.y, &m_aa.w, &m_aa.h) && m_aa.w == 1280 && m_aa.h == 564, "multi: crops AA");
+    expect(crop_picture(multi, &m_cl.x, &m_cl.y, &m_cl.w, &m_cl.h) && m_cl.x == 796 && m_cl.y == 24 && m_cl.w == 1076 && m_cl.h == 536,
+           "multi: crops CarLife map-on-right");
+    expect(!crop_picture(multi, &m_cp.x, &m_cp.y, &m_cp.w, &m_cp.h) && m_cp.w == 1088 && m_cp.h == 480, "multi: leaves CarPlay whole");
+    expect(!rect_needs_reset(multi, 1076, 536, 1920, 720), "multi: CarLife rect fits VPP");
+    expect(rect_needs_reset(multi, 1076, 536, 1280, 720), "multi: AA after CarLife resets VPP");
+    /* Semicolon-separated list + duplicate rejection. */
+    SourceCrop semi;
+    expect(parse_source_crop("1280x720:0,0,1280,564; 1920x720:216,24,1076,536", &semi) == nullptr && semi.count == 2,
+           "semicolon-separated rules parse");
+    expect(parse_source_crop("1920x720:796,24,1076,536;1920x720:216,24,1076,536", &semi) != nullptr && !semi.enabled(),
+           "duplicate sequence size rejected");
+
+    /* Auto-crop syntax: SWxSH:auto and SWxSH:auto:X,Y,W,H. */
+    SourceCrop ac;
+    expect(parse_source_crop("1920x720:auto", &ac) == nullptr && ac.count == 1 && ac.rules[0].auto_crop &&
+           ac.rules[0].x == 706 && ac.rules[0].y == 84 && ac.rules[0].w == 1200 && ac.rules[0].h == 528,
+           "1920x720:auto parses with CarLife right-split fallback");
+    expect(parse_source_crop("1920x720:auto:162,84,1200,528", &ac) == nullptr && ac.rules[0].auto_crop &&
+           ac.rules[0].x == 162 && ac.rules[0].w == 1200,
+           "1920x720:auto with explicit fallback parses");
+    expect(parse_source_crop("1920x720:auto:161,84,1200,528", &ac) != nullptr && !ac.enabled(),
+           "auto with odd fallback rejected");
+
+    /* AutoCropTracker debounce + synthetic split/full detection. */
+    woc::AutoCropTracker tracker;
+    tracker.reset({706, 84, 1200, 528}, 10);
+    expect(tracker.should_probe(), "probes immediately on first frame");
+    expect(tracker.observe(true, {218, 0, 1632, 720}) && tracker.active().x == 218,
+           "first probe switches immediately");
+    for (int i = 0; i < 9; ++i)
+        expect(!tracker.should_probe(), "waits interval between probes");
+    expect(tracker.should_probe(), "probes again at interval");
+    expect(!tracker.observe(true, {162, 84, 1200, 528}) && tracker.active().x == 218,
+           "single transient probe does not flicker");
+    expect(tracker.observe(true, {164, 84, 1200, 528}) && tracker.active().x == 164,
+           "second confirming probe switches active crop");
+
+    /* Synthetic 320x120 Y plane: right-split (wallpaper=120, dark cards=30). */
+    std::vector<uint8_t> img(320 * 120, 120);
+    auto fill_card = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t val) {
+        for (uint32_t y = y0; y < y1; ++y)
+            for (uint32_t x = x0; x < x1; ++x)
+                img[y * 320 + x] = val;
+    };
+    fill_card(2, 2, 24, 118, 80);    /* dock */
+    fill_card(27, 2, 114, 118, 50);  /* left small card */
+    fill_card(118, 2, 318, 118, 30); /* right map card */
+    woc::CropRect dr;
+    const char *kind = nullptr;
+    expect(woc::detect_largest_card_crop(img.data(), 320, 320, 120, 1920, 720, 1088, 480, &dr, &kind) &&
+           dr.x >= 700 && dr.x <= 720 && dr.w >= 1180 && dr.w <= 1210,
+           "detects synthetic right-split map card");
+    /* Synthetic left-split: map card on left, small card on right. */
+    img.assign(320 * 120, 120);
+    fill_card(2, 2, 24, 118, 80);
+    fill_card(27, 2, 227, 118, 30);
+    fill_card(231, 2, 318, 118, 50);
+    expect(woc::detect_largest_card_crop(img.data(), 320, 320, 120, 1920, 720, 1088, 480, &dr, &kind) &&
+           dr.x >= 156 && dr.x <= 176 && dr.w >= 1180 && dr.w <= 1210,
+           "detects synthetic left-split map card");
+    /* Synthetic full-screen: noisy top/bottom map edge. */
+    for (uint32_t y = 0; y < 120; ++y)
+        for (uint32_t x = 0; x < 320; ++x)
+            img[y * 320 + x] = (uint8_t)((x * 17 + y * 9) % 100);
+    expect(woc::detect_largest_card_crop(img.data(), 320, 320, 120, 1920, 720, 1088, 480, &dr, &kind) &&
+           dr.y == 0 && dr.w == 1632 && dr.h == 720,
+           "detects synthetic full-screen map");
 
     if (failures)
         return 1;

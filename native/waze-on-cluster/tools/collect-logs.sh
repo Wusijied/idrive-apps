@@ -11,7 +11,7 @@
 # journal lines the journal service keeps (in RAM: journal.log and its
 # rotations; on /var/opt: the journal-*.log written around failures and at
 # shutdowns), CarPlay's boot recovery state with its log of how each start
-# was counted, and the shutdown marks of carplay and aapd,
+# was counted, and the shutdown marks of carplay, aapd and carlife,
 # the renderer's and the capture's status files, this boot's journal of the
 # tools and of carplay (what the journal still holds), the list of boots,
 # the carplay patch probe (where its edit sites are in this carplay), the
@@ -24,9 +24,9 @@
 # lines for them, the aapd patch's status (aapd_patch.js status: its build,
 # edits and backups, and the cluster coding), and what logs_extra.js reads:
 # the patch records, the aapd boot recovery's state, the restart records the
-# boot step kept, the cluster coding's
-# KI_KOMBI_VARIANT, the deploy tool's versions and state, and BMW's restart
-# records, recmgr's crash table and the list of kept core dumps (root's to
+# boot step kept, the deploy tool's versions and state, and the cluster the
+# car is coded with, BMW's restart records, recmgr's crash table and the
+# list of kept core dumps (root's to
 # read: the logs service gets them from the snapshot its firewall unit takes
 # as root, in SNAPSHOT; run by root, it takes them itself),
 # patchd-logs.json: patchd's carplay, marker and AVB lines and its DLT
@@ -90,6 +90,7 @@ done
 copy "$ROOT/var/opt/waze-on-cluster/boot-recovery.json" boot-recovery.json
 copy "$ROOT/var/opt/waze-on-cluster/shutdown" boot-recovery-shutdown
 copy "$ROOT/var/opt/waze-on-cluster/shutdown-aapd" boot-recovery-shutdown-aapd
+copy "$ROOT/var/opt/waze-on-cluster/shutdown-carlife" boot-recovery-shutdown-carlife
 
 for f in /run/cluster-render/*; do
     copy "$f" "run-cluster-render-${f##*/}"
@@ -113,9 +114,16 @@ NODE=$(command -v node || echo /usr/bin/node)
 if [ -f "$HERE/carplay_patch.js" ]; then
     "$NODE" "$HERE/carplay_patch.js" probe > "$DIR/carplay-probe.txt" 2>&1
 fi
+AAPD=${WOC_AAPD:-/usr/bin/aapd}
 if [ -f "$HERE/aapd_patch.js" ]; then
-    "$NODE" "$HERE/aapd_patch.js" status > "$DIR/aapd-status.txt" 2>&1
-    "$NODE" "$HERE/aapd_patch.js" probe > "$DIR/aapd-probe.txt" 2>&1
+    if [ "$(id -u 2>/dev/null)" = 0 ]; then
+        "$NODE" "$HERE/aapd_patch.js" status --target "$AAPD" --kombi "$ROOT/run/variant/kombi" > "$DIR/aapd-status.txt" 2>&1
+    else
+        # /run/variant/kombi is root's and the provider's: the cluster as
+        # the root snapshot read it (coding.txt)
+        "$NODE" "$HERE/aapd_patch.js" status --target "$AAPD" --coding-from "$SNAPSHOT/coding.txt" > "$DIR/aapd-status.txt" 2>&1
+    fi
+    "$NODE" "$HERE/aapd_patch.js" probe --target "$AAPD" > "$DIR/aapd-probe.txt" 2>&1
 fi
 if [ -f "$HERE/logs_extra.js" ]; then
     "$NODE" "$HERE/logs_extra.js" report "$DIR" > /dev/null 2>&1
@@ -157,6 +165,10 @@ if [ -f "$HERE/logs_extra.js" ]; then
     "$NODE" "$HERE/logs_extra.js" incidents "$DIR" > /dev/null 2>&1
     "$NODE" "$HERE/logs_extra.js" scrub "$DIR" "$STAGE/$NAME" > /dev/null 2>&1 ||
         echo "the scrub failed; what it had not written is left out" >> "$STAGE/$NAME/left-out.txt"
+    SAMPLES="$ROOT/run/waze-on-cluster/carlife-samples.h264"
+    if [ -f "$SAMPLES" ] && [ ! -L "$SAMPLES" ]; then
+        cat "$SAMPLES" > "$STAGE/$NAME/carlife-samples.h264" 2>/dev/null || rm -f "$STAGE/$NAME/carlife-samples.h264"
+    fi
 else
     echo "no scrubber; everything is left out" > "$STAGE/$NAME/left-out.txt"
 fi

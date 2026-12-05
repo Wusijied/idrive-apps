@@ -7,6 +7,43 @@
 ## 0.14.31
 
 普通 HUD 地图上叠加顶部转向提示和底部到达时间，并支持分别保存和调整两项提示的位置。
+## 0.14.39
+
+CarLife 切到音乐等非地图页面、只在顶部显示导航浮窗时，仪表地图自动暂停并退回原厂画面（连续两次检测一致才切换），切回地图后自动恢复；期间简洁 HUD 继续取帧。简洁 HUD 在没有地图红绿灯卡片时，读取顶部导航浮窗里的红绿灯倒计时。
+
+## 0.14.38
+
+简洁 HUD 识别并排的多盏方向红绿灯（左转、直行、右转），逐盏两帧确认；巡航时在右侧并排显示，导航时优先显示与当前转向对应的那一盏；绿灯无倒计时的「注意」也会显示。CarLife 裁切默认改为 `1920x720:auto`：约每 1.5 秒检测一次地图卡片（右侧分屏、左侧分屏、全屏），连续两次一致才切换，检测失败时退回 `706,84,1200,528`；CarPlay 和 Android Auto 的裁切不受影响。
+
+## 0.14.37
+
+修复 CarLife 仪表地图花屏：在 OAP 中途打开开关时，CarLife 早已发过的 SPS/PPS 现在也会被缓存并补在第一个关键帧前面，缺参数集时不再推送关键帧；FIFO 管道从 64 KB 加大到 1 MB，1920×720 关键帧不再被截断。按实测截图更新 CarLife 裁切：右侧分屏默认 `1920x720:706,84,1200,528`，左侧分屏与全屏预设同步更新。CarLife 关键帧采样改为默认关闭（`carlife_sample_path` 留空），需要时手动设置路径即可开启。
+
+## 0.14.36
+
+同步上游 0.14.27–0.14.29：开机恢复在正常开车和 Store 重启后保留补丁（CarPlay/Android Auto 开机失败阈值改为已验证 5 次、试用 3 次）；Android Auto 崩溃重启后保留触控和旋钮输入；按车机自身软件发布的位置读取仪表编码；不支持没有 vsomeip 3 的车机软件。CarLife 保持更严格的开机失败阈值（试用 1 次、已验证 2 次），并按上游方式用 recmgr 崩溃表识别没有关机记录的复位。
+
+## 0.14.35
+
+新增 CarLife 关键帧自动采样：CarLife 出流后每 5 秒抓 1 帧完整 1920×720 关键帧，上限 5 分钟 / 60 帧 / 10 MB，存放在内存盘 `/run/waze-on-cluster/carlife-samples.h264`；保存日志时原样打进 `woc-logs-*.tar.gz`，便于离线分析裁切区域。这些帧是未脱敏的主屏画面（含地图与位置），分享日志包前请留意；`carlife_sample_path` 留空即关闭采样。
+
+## 0.14.34
+
+CarLife 仪表投屏改为免重启实时开关：通过 `patchd` 读写状态标志文件，由 OAP 应用内的 CarLife 分区一键开启/关闭（封面防闪烁保持常开）；同步将默认 `carlife_src_crop` 修正为等比 `1076×476`，并修复多规则裁剪日志打印。
+
+## 0.14.33
+
+修复 0.14.31/0.14.32 实车上 CarLife 收到封面更新后主线程被自带 Seccomp 白名单以 `SIGSYS` 杀掉、30 秒看门狗超时重启车机的问题：移除不在 CarLife 白名单内的 `msync` 与 `fchmod`，改用白名单内的 `access` + `strnlen` 与 `chmod`；同步修正 `VideoPlayerStub` 四个视频钩子的 `int` 返回值透传，并在构建阶段加入导入符号白名单自检防止复发。
+
+## 0.14.32
+
+修复 0.14.31 实车上 CarLife 挂起、连崩导致车机重启的问题。CarLife 内存旁路库里所有钩子的自旋锁改为非阻塞「拿不到就跳过」：CarLife 的通道运行在实时优先级（PREEMPT 内核），原来的忙等自旋会让被抢占的持锁线程饿死高优先级线程（优先级反转），30 秒喂不了看门狗被强制中止。新增 recmgr 门禁：recmgr 本次开机还没加载 CarLife 的重启白名单时（装机那次开机）不启用旁路，CarLife 跑原厂并推迟到下次开机，避免崩溃无保护触发车机重启。H.264 视频旁路改为默认关闭，仪表封面防闪烁保持开启。
+
+## 0.14.31
+
+CarLife 仪表地图投屏与封面防闪烁：通过同一 `LD_PRELOAD` 内存库非阻塞旁路 CarLife 主屏 H.264 视频流至仪表解码管线，新增独立 `carlife_src_crop`（默认裁分屏右侧地图区，支持分屏左/右与全屏预设且不干扰 Android Auto 裁剪）；同时去重 CarLife 音乐封面路径，解决歌词更新导致的仪表封面闪烁。沿用 CarPlay/Android Auto 同级 `recmgr` 白名单与启动试用期/崩溃回滚保护。
+
+CarLife 的 DLT 导航诊断只留带载荷的转向和电子眼行，略去 1Hz 转发包装，保留时长从约 1 分钟拉长到约 6 分钟，更容易抓到电子眼与限速。
 
 ## 0.14.30
 
@@ -143,13 +180,27 @@ CarPlay 导航时，如果车机导航接口未提供当前路名，简洁 HUD �
 简洁 HUD 通过宝马导航的独立路名接口显示当前道路。车机未提供路名时继续显示转向和距离。
 
 ## 上游版本历史
+## 0.14.29
+
+The cluster coding is read as the head unit's own software publishes it, not from a fixed place in the coding data, so cars whose coding data is laid out differently (older software, other coding versions) are recognised as the cluster they are coded with. Save logs names the cluster the same way.
+
+On head-unit software without vsomeip 3 (2019 software), Maps on cluster says Not supported on this head unit and patches nothing.
+
+## 0.14.28
+
+Android Auto started again after a crash keeps touch and iDrive controller input.
+
+## 0.14.27
+
+A patch stays on through normal drives and the Store's restarts: a start in which CarPlay or Android Auto ran its patch healthy for a minute counts as a good start, with or without a shutdown record and whatever the head unit's clock read, unless a crash restarted the head unit, and a restart the Store asks for never counts. Boot recovery turns a patch off after five failed starts (three for a patch not yet proven on the car), and at CarPlay's second crash it sees in one start (the first for a patch not yet proven). Restart loops are caught: crashes, restart records, and starts that reset before the patch ran a healthy minute.
+
 ## 0.14.26
 
 The HUD map fits the F Series HUD (480x240) once the cluster renderer finds it: the map is placed again for the HUD size the renderer reports when it reconnects.
 
 ## 0.14.25
 
-When the car's clock is behind the time the deploy tool last wrote the head unit's restart list (the clock was set back, or reset by a battery disconnect), CarPlay starts again after a crash, and Android Auto after it ends, instead of staying off until the next start.
+When the car's clock is behind the time the deploy tool last wrote the head unit's restart list (the clock was set back, or reset by a battery disconnect), CarPlay starts again after something other than the tool killed it (such as running out of memory), and Android Auto after it ends, instead of staying off until the next start.
 
 ## 0.14.24
 
