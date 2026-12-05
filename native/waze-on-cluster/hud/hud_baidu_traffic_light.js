@@ -202,19 +202,42 @@ function countdown(image, left, right, cy, scale, slant = 0.12) {
 }
 
 function direction(image, cx, cy, size) {
-    // 确认箭杆和两个对称箭翼；绿灯图标左侧的短条没有这三个特征。
+    // 先求灯环内部白色箭头的包围盒中心，避免图标在环内偏移 1–2 px 时误判方向。
+    const r = Math.max(2, Math.floor(size * 0.34));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, count = 0;
+    for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+            if (dx * dx + dy * dy > r * r) continue;
+            if (image.white(cx + dx, cy + dy)) {
+                if (dx < minX) minX = dx;
+                if (dx > maxX) maxX = dx;
+                if (dy < minY) minY = dy;
+                if (dy > maxY) maxY = dy;
+                count++;
+            }
+        }
+    }
+    if (count < 6) return null;
+    const ax = cx + (minX + maxX) / 2, ay = cy + (minY + maxY) / 2;
+    // 局部坐标中箭头指向 +x（箭杆沿 y=0，箭翼在靠箭尖一侧 x∈[0.04, 0.16] 展开，箭尾 x∈[-0.16, -0.04] 两侧留空）。
+    // angle=0 对应右转 →，Math.PI 对应左转 ←，-Math.PI/2 对应直行 ↑。
     const templates = [[0, 'right'], [2, 'left'], [3, 'straight']];
-    const matches = templates.filter(([turn]) => {
+    let bestName = null, bestMargin = 0, secondMargin = 0;
+    for (const [turn, name] of templates) {
         const angle = turn * Math.PI / 2;
         const cos = Math.cos(angle), sin = Math.sin(angle);
-        const sample = (x, y) => image.white(cx + size * (x * cos - y * sin), cy + size * (x * sin + y * cos));
-        const wing = (side, rear) => [0.025, 0.05, 0.075, 0.10, 0.125].reduce((count, x) =>
-            count + [0.22, 0.25, 0.28].filter(y => sample(rear ? -x : x, side * y)).length, 0);
-        return sample(-0.14, 0) && sample(0, 0) && sample(0.13, 0) &&
-            [-1, 1].every(side => wing(side, true) >= 1) &&
-            wing(-1, true) + wing(1, true) >= wing(-1, false) + wing(1, false) + 2;
-    });
-    return matches.length === 1 ? matches[0][1] : null;
+        const sample = (x, y) => image.white(ax + size * (x * cos - y * sin), ay + size * (x * sin + y * cos));
+        const wing = (side, front) => [0.04, 0.08, 0.12, 0.16].reduce((n, x) =>
+            n + [0.14, 0.20, 0.26].filter(y => sample(front ? x : -x, side * y)).length, 0);
+        if (!sample(-0.14, 0) || !sample(0, 0) || !sample(0.13, 0)) continue;
+        const fL = wing(-1, true), fR = wing(1, true);
+        if (fL < 1 || fR < 1) continue;
+        const margin = (fL + fR) - (wing(-1, false) + wing(1, false));
+        if (margin < 2) continue;
+        if (margin > bestMargin) { secondMargin = bestMargin; bestMargin = margin; bestName = name; }
+        else if (margin > secondMargin) secondMargin = margin;
+    }
+    return bestName && bestMargin >= secondMargin + 2 ? bestName : null;
 }
 
 function hasCautionLabel(image, left, right, cy, scale) {
@@ -228,7 +251,7 @@ function hasCautionLabel(image, left, right, cy, scale) {
     return lit >= Math.max(12, scale * scale * 0.04);
 }
 
-// 竖排卡片：灯环里是深色底加白色方向箭头，倒计时在灯环正下方。
+// 竖排卡片：灯环里是深色底加白色方向箭头，倒计时或“注意”在灯环正下方。
 // 灯环内部要是深色，避免把白底的限速牌当成灯。
 function readVerticalCard(image, ring, includeDirection) {
     const {cx, cy, size, color} = ring;
@@ -237,9 +260,17 @@ function readVerticalCard(image, ring, includeDirection) {
     const darkCard = [-0.4, 0, 0.4].every(x => image.dark(cx + x * size, cy + size * 0.62)) &&
         [-0.62, 0.62].every(x => image.dark(cx + x * size, cy + size * 1.0));
     if (!darkInside || !darkCard) return null;
-    const seconds = countdown(image, cx - size * 0.55, cx + size * 0.55, cy + size, size, 0);
-    if (seconds === null) return null;
-    const light = {color: color === 1 ? 'red' : color === 2 ? 'green' : 'yellow', seconds};
+    // CarPlay 竖排数字偏直立（slant=0），CarLife 百度 V22 竖排数字带斜体（slant≈0.10）。
+    let seconds = countdown(image, cx - size * 0.55, cx + size * 0.55, cy + size, size, 0);
+    if (seconds === null) seconds = countdown(image, cx - size * 0.55, cx + size * 0.55, cy + size, size, 0.10);
+    const name = color === 1 ? 'red' : color === 2 ? 'green' : 'yellow';
+    if (seconds === null) {
+        if ((color !== 2 && color !== 3) || !hasCautionLabel(image, cx - size * 0.55, cx + size * 0.55, cy + size, size)) return null;
+        const caution = {color: name, seconds: null, text: '注意'};
+        if (includeDirection) caution.direction = direction(image, cx, cy, size);
+        return caution;
+    }
+    const light = {color: name, seconds};
     if (includeDirection) light.direction = direction(image, cx, cy, size);
     return light;
 }
@@ -257,8 +288,8 @@ function readHorizontalCard(image, ring, includeDirection) {
     const seconds = countdown(image, cx + size * 0.56, cx + size * 1.55, cy, size);
     const name = color === 1 ? 'red' : color === 2 ? 'green' : 'yellow';
     if (seconds === null) {
-        if (color !== 3 || !hasCautionLabel(image, cx + size * 0.56, cx + size * 1.55, cy, size)) return null;
-        const caution = {color: 'yellow', seconds: null, text: '注意'};
+        if ((color !== 2 && color !== 3) || !hasCautionLabel(image, cx + size * 0.56, cx + size * 1.55, cy, size)) return null;
+        const caution = {color: name, seconds: null, text: '注意'};
         if (includeDirection) caution.direction = direction(image, cx, cy, size);
         return caution;
     }
@@ -267,22 +298,55 @@ function readHorizontalCard(image, ring, includeDirection) {
     return light;
 }
 
-function recognizeBaiduTrafficLight(pixels, width, height, channels = 3, includeDirection = true) {
+function findCards(pixels, width, height, channels, includeDirection) {
     if (!(pixels instanceof Uint8Array) || !Number.isInteger(width) || !Number.isInteger(height) ||
         width <= 0 || height <= 0 || width * height > 3840 * 2160 ||
         (channels === 0 ? width % 2 || height % 2 || pixels.length !== width * height * 1.5 :
-            (channels !== 3 && channels !== 4) || pixels.length !== width * height * channels)) return null;
+            (channels !== 3 && channels !== 4) || pixels.length !== width * height * channels)) return [];
     const image = frame(pixels, width, height, channels);
-    // 同一帧有几张卡片时，取灯离画面中心最近的那张。
-    const cx = width / 2, cy = height / 2;
-    let best = null, bestDistance = Infinity;
+    const cards = [];
     for (const ring of rings(image, width, height)) {
         const light = readCard(image, ring, includeDirection);
         if (!light) continue;
-        const distance = Math.hypot(ring.cx - cx, ring.cy - cy);
-        if (distance < bestDistance) { best = light; bestDistance = distance; }
+        // 去重：同一灯环若被扫描命中两次，只保留一个。
+        if (cards.some(c => Math.hypot(c.ring.cx - ring.cx, c.ring.cy - ring.cy) < Math.max(c.ring.size, ring.size) * 0.6)) continue;
+        cards.push({ring, light});
+    }
+    return cards;
+}
+
+function recognizeBaiduTrafficLights(pixels, width, height, channels = 3, includeDirection = true) {
+    const cards = findCards(pixels, width, height, channels, includeDirection);
+    if (!cards.length) return [];
+    const cx = width / 2, cy = height / 2;
+    // 先找离画面中心最近的主灯，再收集与它同一排并排的同尺寸方向灯（如巡航/路口双灯、三灯）。
+    let best = cards[0], bestDist = Math.hypot(cards[0].ring.cx - cx, cards[0].ring.cy - cy);
+    for (let i = 1; i < cards.length; i++) {
+        const d = Math.hypot(cards[i].ring.cx - cx, cards[i].ring.cy - cy);
+        if (d < bestDist) { best = cards[i]; bestDist = d; }
+    }
+    const group = cards.filter(c => {
+        if (c === best) return true;
+        const maxS = Math.max(c.ring.size, best.ring.size);
+        const minS = Math.min(c.ring.size, best.ring.size);
+        return minS / maxS >= 0.75 &&
+            Math.abs(c.ring.cy - best.ring.cy) <= maxS * 0.6 &&
+            Math.abs(c.ring.cx - best.ring.cx) <= maxS * 4.5;
+    });
+    group.sort((a, b) => a.ring.cx - b.ring.cx);
+    return group.slice(0, 3).map(c => c.light);
+}
+
+function recognizeBaiduTrafficLight(pixels, width, height, channels = 3, includeDirection = true) {
+    const cards = findCards(pixels, width, height, channels, includeDirection);
+    if (!cards.length) return null;
+    const cx = width / 2, cy = height / 2;
+    let best = null, bestDistance = Infinity;
+    for (const c of cards) {
+        const distance = Math.hypot(c.ring.cx - cx, c.ring.cy - cy);
+        if (distance < bestDistance) { best = c.light; bestDistance = distance; }
     }
     return best;
 }
 
-module.exports = {recognizeBaiduTrafficLight};
+module.exports = {recognizeBaiduTrafficLight, recognizeBaiduTrafficLights};

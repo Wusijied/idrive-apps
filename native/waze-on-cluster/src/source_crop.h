@@ -21,6 +21,7 @@ struct SourceCrop {
     struct Rule {
         uint32_t seq_w = 0, seq_h = 0;
         uint32_t x = 0, y = 0, w = 0, h = 0;
+        bool auto_crop = false;
     };
     static constexpr size_t kMaxRules = 8;
 
@@ -46,8 +47,44 @@ inline const char *parse_one_source_crop(const std::string &text, SourceCrop::Ru
     *out = SourceCrop::Rule();
     unsigned sw, sh, x, y, w, h;
     char tail;
+    /* SWxSH:auto or SWxSH:auto:X,Y,W,H (explicit fallback rect). */
+    size_t colon = text.find(':');
+    if (colon != std::string::npos && text.compare(colon + 1, 4, "auto") == 0 &&
+        (colon + 5 == text.size() || text[colon + 5] == ':')) {
+        if (sscanf(text.substr(0, colon).c_str(), "%ux%u%c", &sw, &sh, &tail) != 2)
+            return "must be SWxSH:X,Y,W,H, SWxSH:auto, or empty";
+        if (sw == 0 || sh == 0 || sw > 4096 || sh > 4096)
+            return "the picture size must be from 1x1 to 4096x4096";
+        if ((sw | sh) & 1)
+            return "every number must be even (4:2:0)";
+        if (colon + 5 == text.size()) {
+            /* Default fallback: CarLife 1920x720 right-split card, else whole picture. */
+            if (sw == 1920 && sh == 720) {
+                x = 706; y = 84; w = 1200; h = 528;
+            } else {
+                x = 0; y = 0; w = sw; h = sh;
+            }
+        } else {
+            if (sscanf(text.c_str() + colon + 6, "%u,%u,%u,%u%c", &x, &y, &w, &h, &tail) != 4)
+                return "auto fallback must be SWxSH:auto:X,Y,W,H";
+            if ((x | y | w | h) & 1)
+                return "every number must be even (4:2:0)";
+            if (w < 16 || h < 16)
+                return "the rect must be at least 16x16";
+            if ((uint64_t)x + w > sw || (uint64_t)y + h > sh)
+                return "the rect must lie inside the picture";
+        }
+        out->seq_w = sw;
+        out->seq_h = sh;
+        out->x = x;
+        out->y = y;
+        out->w = w;
+        out->h = h;
+        out->auto_crop = true;
+        return nullptr;
+    }
     if (sscanf(text.c_str(), "%ux%u:%u,%u,%u,%u%c", &sw, &sh, &x, &y, &w, &h, &tail) != 6)
-        return "must be SWxSH:X,Y,W,H, or empty";
+        return "must be SWxSH:X,Y,W,H, SWxSH:auto, or empty";
     if (sw == 0 || sh == 0 || sw > 4096 || sh > 4096)
         return "the picture size must be from 1x1 to 4096x4096";
     if ((sw | sh | x | y | w | h) & 1)

@@ -270,14 +270,44 @@
             }
         }
     }
+    // 绘制红绿灯方向小箭头（← / ↑ / →），以 (cx, cy) 为中心，尺寸 w×h（已换算到 800×480 画布像素）。
+    function drawTrafficArrow(s, cx, cy, w, h, dir, color) {
+        var angle = dir === 'left' ? Math.PI : dir === 'straight' ? -Math.PI / 2 : 0;
+        var cos = Math.cos(angle), sin = Math.sin(angle);
+        var rx = w * 0.44, ry = h * 0.44;
+        // 局部坐标指向 +x：箭尾在 -0.9，箭尖在 +0.95。
+        var pts = [
+            [-0.90, -0.22], [0.05, -0.22], [-0.22, -0.68], [0.16, -0.68],
+            [0.95, 0], [0.16, 0.68], [-0.22, 0.68], [0.05, 0.22], [-0.90, 0.22]
+        ].map(function(p) {
+            return [cx + (p[0] * cos - p[1] * sin) * rx, cy + (p[0] * sin + p[1] * cos) * ry];
+        });
+        s.shape([pts], color);
+    }
+    // 导航模式遇到多灯时，按当前转向优先匹配同向灯；无匹配时回退首个主灯。
+    function pickNavTrafficLight(state) {
+        var list = state.trafficLights && state.trafficLights.length ? state.trafficLights :
+            (state.trafficLight ? [state.trafficLight] : []);
+        if (!list.length) return null;
+        if (list.length === 1) return list[0];
+        var dir = state.direction;
+        var want = dir === 'left' || dir === 'slight_left' || dir === 'sharp_left' ? 'left' :
+            dir === 'right' || dir === 'slight_right' || dir === 'sharp_right' ? 'right' :
+            dir === 'straight' ? 'straight' : null;
+        if (want) {
+            for (var i = 0; i < list.length; i++) if (list[i].direction === want) return list[i];
+        }
+        return list[0];
+    }
     function drawStyleAlerts(s, state, style) {
-        var light = state.trafficLight;
+        var light = pickNavTrafficLight(state);
         var text = s.text.bind(s), rect = s.rect.bind(s);
         if (style === 1) {
             if (light) {
                 var colors = {red: [255, 76, 72], green: [64, 240, 152], yellow: [255, 198, 45]};
                 var color = colors[light.color];
-                drawTrafficLamp(s, safeX(14), safeY(20), safeW(28), safeH(28), color, 0.30);
+                drawTrafficLamp(s, safeX(14), safeY(20), safeW(28), safeH(28), color, light.direction ? 0.14 : 0.30);
+                if (light.direction) drawTrafficArrow(s, safeX(14), safeY(20), safeW(18), safeH(18), light.direction, color);
                 if (light.seconds !== null) {
                     text(String(light.seconds), safeX(35), safeY(6), safeFont(26), color);
                 } else {
@@ -293,7 +323,8 @@
                 var lColors = {red: [255, 76, 72], green: [64, 240, 152], yellow: [255, 198, 45]};
                 var lc = lColors[light.color];
                 rect(safeX(366), safeY(78), safeW(80), safeH(44), safeH(22), [27, 30, 35], 1);
-                drawGlowDot(s, safeX(386), safeY(100), safeW(14), safeH(14), lc);
+                if (light.direction) drawTrafficArrow(s, safeX(386), safeY(100), safeW(18), safeH(18), light.direction, lc);
+                else drawGlowDot(s, safeX(386), safeY(100), safeW(14), safeH(14), lc);
                 if (light.seconds !== null) {
                     text(String(light.seconds), safeX(402), safeY(87), safeFont(22), WHITE, safeW(38));
                 } else {
@@ -306,10 +337,13 @@
         }
     }
     function drawCruiseStatusRow(s, state, fs, style) {
-        var light = state.trafficLight;
+        var lights = state.trafficLights && state.trafficLights.length ? state.trafficLights.slice(0, 3) :
+            (state.trafficLight ? [state.trafficLight] : []);
         var hasSpeed = hasLimitSign(state);
         var colors = {red: [255, 76, 72], green: [64, 240, 152], yellow: [255, 198, 45]};
-        var trafficW = 72, trafficX = 453 - trafficW - 4;
+        var pillW = lights.length > 1 ? 66 : 72, pillGap = 4;
+        var trafficW = lights.length ? lights.length * pillW + (lights.length - 1) * pillGap : 0;
+        var trafficX = 453 - trafficW - 4;
         // 453×200 安全区内，巡航三项共用一条水平中线；最高的限速牌底边留出 12 px 底距。
         var rowMid = 200 - 12 - 24;
         var thinSign = style === 1;
@@ -319,7 +353,7 @@
         // 留出电子眼小牌及外圈的宽度，两个闪烁相位都用同一布局。
         var sideGap = splitSign && (state.currentRoad || state.lanes.length) ? speedSize * CAMERA_BADGE_SCALE / 2 + CAMERA_BADGE_HALO : 0;
         var roadOffset = hasSpeed ? speedSize + sideGap + (state.currentRoad ? 12 : 0) : 0;
-        var left = 4, right = light ? trafficX - 8 : 453 - 4;
+        var left = 4, right = lights.length ? trafficX - 8 : 453 - 4;
         // 巡航车道：小号，跟在路名后面、红绿灯前面。车道太多时先压缩车道格子，路名最后再截断。
         var lanes = state.lanes || [];
         var laneCell = lanes.length ? Math.min(CRUISE_LANE_W, (right - left - roadOffset - 60) / lanes.length) : 0;
@@ -339,16 +373,22 @@
                 drawLimitSigns(s, state, groupX + 24, rowMid, 48, whiteSign(s));
             }
         }
-        if (light) {
+        for (var li = 0; li < lights.length; li++) {
+            var light = lights[li];
+            var px = trafficX + li * (pillW + pillGap);
             var color = colors[light.color] || colors.yellow;
             var radius = style === 3 ? 10 : 22;
-            s.rect(safeX(trafficX), safeY(rowMid - 22), safeW(trafficW), safeH(44), safeH(radius), [24, 28, 34], 1);
-            drawGlowDot(s, safeX(trafficX + 16), safeY(rowMid), safeW(12), safeH(12), color);
+            s.rect(safeX(px), safeY(rowMid - 22), safeW(pillW), safeH(44), safeH(radius), [24, 28, 34], 1);
+            if (light.direction) {
+                drawTrafficArrow(s, safeX(px + 15), safeY(rowMid), safeW(16), safeH(16), light.direction, color);
+            } else {
+                drawGlowDot(s, safeX(px + 16), safeY(rowMid), safeW(12), safeH(12), color);
+            }
             var lightText = light.seconds !== null ? String(light.seconds) : light.text || '注意';
-            var lightSize = safeFont(light.seconds !== null ? 22 : 14);
-            lightText = s.fitText(lightText, lightSize, safeW(38));
-            s.text(lightText, safeX(trafficX + (light.seconds !== null ? 29 : 27)),
-                centeredTextY(s, lightText, rowMid, lightSize), lightSize, light.seconds !== null ? WHITE : color);
+            var lightSize = safeFont(light.seconds !== null ? (lights.length > 1 ? 20 : 22) : 13);
+            var textX = px + (lights.length > 1 ? 26 : (light.seconds !== null ? 29 : 27));
+            lightText = s.fitText(lightText, lightSize, safeW(pillW - (textX - px) - 4));
+            s.text(lightText, safeX(textX), centeredTextY(s, lightText, rowMid, lightSize), lightSize, light.seconds !== null ? WHITE : color);
         }
         if (lanesW) drawCruiseLanes(s, state, groupX + roadOffset + roadW + lanesGap, rowMid, laneCell);
         if (!road) return;
@@ -810,7 +850,7 @@
         if (dist.unit) text(dist.unit, safeX(distanceX) + dw + safeW(6), inkBottomY(s, dist.unit, 143, unitSize), unitSize, [214, 218, 224]);
 
         // 2. 右上：动作副标题 + 大号目标路名 + 红绿灯倒计时 + 限速牌
-        var light = state.trafficLight, hasSpeed = hasLimitSign(state);
+        var light = pickNavTrafficLight(state), hasSpeed = hasLimitSign(state);
         var titleRight = hasSpeed ? 390 : 440;
         if (light) {
             var lightColors = { red: [255, 82, 72], green: [61, 220, 151], yellow: [255, 198, 45] };
@@ -819,7 +859,8 @@
             var lsz = safeFont(light.seconds !== null ? 26 : 16);
             var textRight = hasSpeed ? 377 : 440;
             var tx = safeX(textRight) - s.measure(lt, lsz);
-            drawGlowDot(s, tx - safeW(15), safeY(34), safeW(14), safeH(14), lc);
+            if (light.direction) drawTrafficArrow(s, tx - safeW(15), safeY(34), safeW(18), safeH(18), light.direction, lc);
+            else drawGlowDot(s, tx - safeW(15), safeY(34), safeW(14), safeH(14), lc);
             text(lt, tx, centeredTextY(s, lt, 34, lsz), lsz, lc, 0, true);
             titleRight = Math.min(titleRight, (tx - safeX(0)) / SAFE_SCALE_X - 34);
         }
