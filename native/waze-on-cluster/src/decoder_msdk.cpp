@@ -1010,17 +1010,24 @@ void Decoder::State::probe_auto_crop(mfxFrameSurface1 *in, const mfxFrameInfo &o
         usleep(1000);
     }
     bool detected = false;
+    bool non_map = false;
     CropRect rect;
     const char *kind = nullptr;
     if (sts >= MFX_ERR_NONE && sync && MFXVideoCORE_SyncOperation(session, sync, kSyncTimeoutMs) == MFX_ERR_NONE) {
         detected = detect_largest_card_crop(out.Data.Y, out.Data.Pitch, w, h,
-                                            own.CropW, own.CropH, full_w, full_h, &rect, &kind);
+                                            own.CropW, own.CropH, full_w, full_h, &rect, &kind, &non_map);
     }
-    if (auto_crop.observe(detected, rect)) {
+    const bool was_non_map = auto_crop.non_map();
+    if (auto_crop.observe(detected, rect, non_map)) {
         const CropRect &ar = auto_crop.active();
         log_info("decoder: auto-crop %ux%u -> %u,%u,%u,%u (%s)",
                  own.CropW, own.CropH, ar.x, ar.y, ar.w, ar.h, kind ? kind : "card");
         have_last = false;
+    }
+    if (auto_crop.non_map() != was_non_map) {
+        log_info(auto_crop.non_map()
+                     ? "decoder: auto-crop: floating nav banner detected, pausing cluster map (HUD sampling active)"
+                     : "decoder: auto-crop: map returned, resuming cluster map");
     }
     const CropRect &ar = auto_crop.active();
     if (!reset_vpp_in_crop(own.CropX + ar.x, own.CropY + ar.y, ar.w, ar.h, &why)) {
@@ -1214,5 +1221,10 @@ crk::Spread Decoder::pack_us() const { return s_ ? s_->pack_us : crk::Spread(); 
 crk::Spread Decoder::vpp_us() const { return s_ ? s_->vpp_us : crk::Spread(); }
 
 bool Decoder::display_order() const { return s_ && s_->display_order; }
+
+bool Decoder::cluster_suppressed() const
+{
+    return s_ && s_->running && s_->auto_crop_active && !s_->auto_crop_failed && s_->auto_crop.non_map();
+}
 
 }  // namespace woc

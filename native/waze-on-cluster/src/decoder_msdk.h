@@ -216,6 +216,10 @@ public:
     crk::Spread vpp_us() const;
     /* Whether the current or last sequence outputs in display order. */
     bool display_order() const;
+    /* True when auto-crop detected a non-map page (e.g. music app with
+     * floating nav banner) so the cluster should yield back to stock while
+     * HUD sampling continues. */
+    bool cluster_suppressed() const;
 
     /* Called with each SPS of an access unit the decoder takes, from
      * feed() and flush(). */

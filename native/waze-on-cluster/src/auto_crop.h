@@ -66,18 +66,54 @@ inline CropRect fit_aspect_rect(uint32_t bx0, uint32_t by0, uint32_t bx1, uint32
     return r;
 }
 
+/* Detects CarLife's top-center floating navigation banner (shown over
+ * full-screen non-map apps like QQ Music) on a 320x120-equivalent luma grid:
+ *   - flat uniform banner top strip at dy=6, dx in [138..224]
+ *   - crisp luminance step across top edge (dy=2 -> dy=6)
+ *   - vertical seam between left turn-arrow box (dx=128) and body (dx=136)
+ *   - crisp right edge (dx=226 -> dx=236)
+ * Works identically for both light-mode and dark-mode banners. */
+template <typename AtFn>
+inline bool detect_floating_nav_banner_grid(AtFn at, uint32_t dw, uint32_t dh)
+{
+    if (dw < 250 || dh < 40)
+        return false;
+    uint32_t u_sum = 0, j_top_sum = 0;
+    for (uint32_t x = 138; x < 224; ++x) {
+        const int cur = at(x, 6);
+        u_sum += (uint32_t)abs(at(x + 1, 6) - cur);
+        j_top_sum += (uint32_t)abs(cur - at(x, 2));
+    }
+    uint32_t seam_sum = 0;
+    for (uint32_t y = 6; y < 25; ++y)
+        seam_sum += (uint32_t)abs(at(136, y) - at(128, y));
+    uint32_t right_sum = 0;
+    for (uint32_t y = 8; y < 25; ++y)
+        right_sum += (uint32_t)abs(at(226, y) - at(236, y));
+    const float u_top = (float)u_sum / 86.0f;
+    const float j_top = (float)j_top_sum / 86.0f;
+    const float j_seam = (float)seam_sum / 19.0f;
+    const float j_right = (float)right_sum / 17.0f;
+    return u_top < 0.30f && j_top >= 18.0f && j_seam >= 15.0f && j_right >= 18.0f;
+}
+
 /* Detects the largest rounded-rectangle map card in a luma (Y) plane sampled
  * from a full src_w x src_h picture, and returns the largest centered
  * out_w:out_h crop rect inside it.
  *
- * Returns true if a layout was confidently detected; fills *out and optional
- * *kind ("full-screen", "split-right", "split-left", or "split-card"). */
+ * Returns true if a layout was confidently detected; fills *out, optional
+ * *kind ("full-screen", "split-right", "split-left", or "floating-nav"),
+ * and optional *non_map (true when a floating nav banner is shown over a
+ * non-map app such as music playback, so cluster map can pause while HUD
+ * still receives the full-screen frame with the floating banner). */
 inline bool detect_largest_card_crop(const uint8_t *y_plane, size_t pitch,
                                      uint32_t sample_w, uint32_t sample_h,
                                      uint32_t src_w, uint32_t src_h,
                                      uint32_t out_w, uint32_t out_h,
-                                     CropRect *out, const char **kind = nullptr)
+                                     CropRect *out, const char **kind = nullptr,
+                                     bool *non_map = nullptr)
 {
+    if (non_map) *non_map = false;
     if (!y_plane || sample_w < 64 || sample_h < 32 || src_w < 64 || src_h < 32 || !out_w || !out_h || !out)
         return false;
 
@@ -91,6 +127,20 @@ inline bool detect_largest_card_crop(const uint8_t *y_plane, size_t pitch,
         const uint32_t cy = sy < sample_h ? sy : sample_h - 1;
         return y_plane[(size_t)cy * pitch + cx];
     };
+
+    /* Left dock width: CarLife 1920x720 has a 148 px left dock (~7.7%). */
+    const uint32_t dock_px = (src_w == 1920 && src_h == 720) ? 148u : 0u;
+
+    /* Step 0: Floating navigation banner over a full-screen non-map app. */
+    if (src_w == 1920 && src_h == 720 && detect_floating_nav_banner_grid(at, dw, dh)) {
+        CropRect r = fit_aspect_rect(dock_px, 0, src_w, src_h, src_w, src_h, out_w, out_h);
+        if (!r.valid())
+            return false;
+        *out = r;
+        if (kind) *kind = "floating-nav";
+        if (non_map) *non_map = true;
+        return true;
+    }
 
     /* Step 1: Check top & bottom frame borders across x in [10%..97%] of dw.
      * Split-screen has a smooth uniform wallpaper border along both row 0 and
@@ -109,9 +159,6 @@ inline bool detect_largest_card_crop(const uint8_t *y_plane, size_t pitch,
     }
     const float top_u = (float)top_sum / (float)n;
     const float bot_u = (float)bot_sum / (float)n;
-
-    /* Left dock width: CarLife 1920x720 has a 148 px left dock (~7.7%). */
-    const uint32_t dock_px = (src_w == 1920 && src_h == 720) ? 148u : 0u;
 
     const bool split_frame = (top_u < 1.85f && bot_u < 1.25f);
     if (!split_frame) {
@@ -209,12 +256,16 @@ public:
         active_ = fallback;
         candidate_ = CropRect();
         candidate_hits_ = 0;
+        non_map_ = false;
+        non_map_candidate_ = false;
+        non_map_hits_ = 0;
         frames_ = 0;
         probed_once_ = false;
         interval_ = interval ? interval : kDefaultInterval;
     }
 
     const CropRect &active() const { return active_; }
+    bool non_map() const { return non_map_; }
 
     /* Call once per decoded picture (when auto_crop is enabled). Returns true
      * when this frame should be probed. */
@@ -226,20 +277,34 @@ public:
     }
 
     /* Record the result of a probe. Returns true iff active() changed. */
-    bool observe(bool detected, const CropRect &rect)
+    bool observe(bool detected, const CropRect &rect, bool non_map = false)
     {
         frames_ = 0;
         const bool first = !probed_once_;
         probed_once_ = true;
         if (!detected || !rect.valid()) {
             candidate_hits_ = 0;
+            non_map_hits_ = 0;
             return false;
         }
         if (first) {
+            non_map_ = non_map;
+            non_map_hits_ = 0;
             const bool changed = (rect != active_);
             active_ = rect;
             candidate_hits_ = 0;
             return changed;
+        }
+        if (non_map == non_map_) {
+            non_map_hits_ = 0;
+        } else if (non_map_hits_ > 0 && non_map == non_map_candidate_) {
+            if (++non_map_hits_ >= kConfirmHits) {
+                non_map_ = non_map;
+                non_map_hits_ = 0;
+            }
+        } else {
+            non_map_candidate_ = non_map;
+            non_map_hits_ = 1;
         }
         if (rect.near(active_, 16)) {
             candidate_hits_ = 0;
@@ -262,6 +327,9 @@ private:
     CropRect active_;
     CropRect candidate_;
     uint32_t candidate_hits_ = 0;
+    bool non_map_ = false;
+    bool non_map_candidate_ = false;
+    uint32_t non_map_hits_ = 0;
     uint32_t frames_ = 0;
     uint32_t interval_ = kDefaultInterval;
     bool probed_once_ = false;

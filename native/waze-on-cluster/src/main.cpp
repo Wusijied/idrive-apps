@@ -476,7 +476,8 @@ int serve(Config cfg)
         const VideoProducer::StreamState st = producer.update_live(live, now);
         const bool map_wants_frames = feed.wants_frames();
         producer.set_pictures(map_wants_frames || sample_hud);
-        feed.set_stream(live, st.frozen, st.picture);
+        const Picture cluster_pic = producer.cluster_suppressed() ? Picture::Blank : st.picture;
+        feed.set_stream(live, st.frozen, cluster_pic);
         feed.set_picture_coming(producer.picture_pending());
         const bool renderer_ev = feed.poll(now, p, feed_fds_from);
         if (feed.fps_cap() != fps_cap) {

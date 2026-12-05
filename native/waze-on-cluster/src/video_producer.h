@@ -176,6 +176,9 @@ public:
     /* The newest decoded frame has no picture yet and gets one late
      * (picture_pace.h): at once when the rate goes up. */
     bool picture_pending() const { return paced_.load(); }
+    /* True while auto-crop detected a non-map screen (e.g. music player with
+     * floating nav banner), pausing cluster map output while keeping HUD active. */
+    bool cluster_suppressed() const { return cluster_suppressed_.load(); }
     /* When the last frame of the decode size was decoded; -1 for none. */
     int64_t last_frame_ms() const { return last_frame_ms_.load(); }
     /* The last minute's pictures of the decode size, how many of them
@@ -357,6 +360,7 @@ private:
      * or no late picture was made. */
     std::atomic<uint64_t> paced_total_{0};
     uint64_t paced_seen_ = 0;            /* paced_total_ at the last take_paced (main thread) */
+    std::atomic<bool> cluster_suppressed_{false};
     std::atomic<int64_t> last_frame_ms_{-1};
     KeyframeWait keyframe_wait_;            /* main thread */
     std::string udp_status_, avb_status_, fifo_status_;   /* each source's state, for the probe report */

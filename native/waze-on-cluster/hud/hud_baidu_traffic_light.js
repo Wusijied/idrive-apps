@@ -298,6 +298,129 @@ function readHorizontalCard(image, ring, includeDirection) {
     return light;
 }
 
+// 浮窗导航卡片的无衬线数字 5×7 模板（兼容浅底黑字与深底白字）。
+const BANNER_DIGITS = [
+    ['01110', '10001', '10001', '10001', '10001', '10001', '01110'], // 0
+    ['00100', '01100', '00100', '00100', '00100', '00100', '01110'], // 1
+    ['01110', '10001', '00001', '00110', '01000', '10000', '11111'], // 2
+    ['01110', '10001', '00001', '00110', '00001', '10001', '01110'], // 3
+    ['00010', '00110', '01010', '10010', '11111', '00010', '00010'], // 4
+    ['11111', '10000', '11110', '00001', '00001', '10001', '01110'], // 5
+    ['01110', '10000', '10000', '11110', '10001', '10001', '01110'], // 6
+    ['11111', '00001', '00010', '00100', '01000', '01000', '01000'], // 7
+    ['01110', '10001', '10001', '01110', '10001', '10001', '01110'], // 8
+    ['01110', '10001', '10001', '01111', '00001', '00010', '01100']  // 9
+];
+
+function bannerDigit(pixels, scale) {
+    let left = pixels[0].x, right = left, top = pixels[0].y, bottom = top;
+    for (const p of pixels) {
+        if (p.x < left) left = p.x;
+        if (p.x > right) right = p.x;
+        if (p.y < top) top = p.y;
+        if (p.y > bottom) bottom = p.y;
+    }
+    const w = right - left + 1, h = bottom - top + 1;
+    if (h < scale * 0.36 || h > scale * 0.85 || w > h * 0.95) return null;
+    if (w / h < 0.34) return 1;
+    const grid = new Float32Array(35);
+    const cellArea = Math.max(1, (w / 5) * (h / 7));
+    for (const p of pixels) {
+        const gx = Math.min(4, Math.floor((p.x - left) * 5 / w));
+        const gy = Math.min(6, Math.floor((p.y - top) * 7 / h));
+        grid[gy * 5 + gx] += 1 / cellArea;
+    }
+    let normA = 0;
+    for (let i = 0; i < 35; i++) {
+        if (grid[i] > 1) grid[i] = 1;
+        normA += grid[i] * grid[i];
+    }
+    normA = Math.sqrt(normA);
+    if (!normA) return null;
+    let best = -1, bestScore = 0, second = 0;
+    for (let d = 0; d < 10; d++) {
+        let dot = 0, normB = 0;
+        for (let gy = 0; gy < 7; gy++) {
+            const row = BANNER_DIGITS[d][gy];
+            for (let gx = 0; gx < 5; gx++) {
+                const b = row[gx] === '1' ? 1 : 0;
+                dot += grid[gy * 5 + gx] * b;
+                normB += b;
+            }
+        }
+        const score = dot / (normA * Math.sqrt(normB));
+        if (score > bestScore) { second = bestScore; bestScore = score; best = d; }
+        else if (score > second) second = score;
+    }
+    return best >= 0 && bestScore >= 0.68 && bestScore - second >= 0.025 ? best : null;
+}
+
+// 音乐/桌面全屏页顶部浮出导航小卡片里的实心圆红绿灯（仅在主地图卡片未命中时触发）。
+// 搜索范围限定在顶部居中浮窗区域 y∈[4%..24%]、x∈[36%..76%]，兼容白天浅底黑字与夜间深底白字。
+function readFloatingBannerLight(image, width, height) {
+    const xMin = Math.floor(width * 0.36), xMax = Math.floor(width * 0.76);
+    const yMin = Math.floor(height * 0.04), yMax = Math.floor(height * 0.24);
+    const minD = Math.max(16, Math.floor(height * 0.04)), maxD = Math.floor(height * 0.10);
+    const seen = new Uint8Array((xMax - xMin) * (yMax - yMin));
+    const sw = xMax - xMin;
+    for (let y = yMin; y < yMax; y += 2) {
+        for (let x = xMin; x < xMax; x += 2) {
+            const si = (y - yMin) * sw + (x - xMin);
+            if (seen[si]) continue;
+            const color = image.colorAt(x, y, y * width + x);
+            if (!color) continue;
+            const q = [[x, y]];
+            seen[si] = 1;
+            let l = x, r = x, t = y, b = y;
+            for (let head = 0; head < q.length && q.length <= maxD * maxD; head++) {
+                const [cx, cy] = q[head];
+                if (cx < l) l = cx; if (cx > r) r = cx;
+                if (cy < t) t = cy; if (cy > b) b = cy;
+                for (let axis = 0; axis < 4; axis++) {
+                    const nx = cx + (axis === 0 ? -1 : axis === 1 ? 1 : 0);
+                    const ny = cy + (axis === 2 ? -1 : axis === 3 ? 1 : 0);
+                    if (nx < xMin || nx >= xMax || ny < yMin || ny >= yMax) continue;
+                    const nsi = (ny - yMin) * sw + (nx - xMin);
+                    if (!seen[nsi] && image.colorAt(nx, ny, ny * width + nx) === color) {
+                        seen[nsi] = 1;
+                        q.push([nx, ny]);
+                    }
+                }
+            }
+            const dx = r - l + 1, dy = b - t + 1;
+            if (dx < minD || dx > maxD || dy < minD || dy > maxD || dx / dy < 0.82 || dx / dy > 1.22) continue;
+            if (q.length < dx * dy * 0.25) continue;
+            const cx = (l + r) / 2, cy = (t + b) / 2, size = (dx + dy) / 2;
+            // 确认灯右侧上下边缘是统一浮窗底色（浅底或深底）。
+            const brightBg = [0.7, 1.2, 1.7].every(k => image.white(cx + k * size, cy - size * 0.45) && image.white(cx + k * size, cy + size * 0.45));
+            const darkBg = !brightBg && [0.7, 1.2, 1.7].every(k => image.dark(cx + k * size, cy - size * 0.45) && image.dark(cx + k * size, cy + size * 0.45));
+            if (!brightBg && !darkBg) continue;
+            const ink = brightBg ? (px, py) => image.dark(px, py) : (px, py) => image.white(px, py);
+            const left = Math.ceil(cx + size * 0.52), right = Math.floor(cx + size * 1.95);
+            const hh = Math.round(size * 0.42);
+            const groups = [];
+            let cur = [];
+            for (let px = left; px <= right + 1; px++) {
+                const pts = [];
+                if (px <= right) {
+                    for (let py = -hh; py <= hh; py++) if (ink(px, cy + py)) pts.push({x: px, y: py});
+                }
+                if (pts.length) cur.push(...pts);
+                else if (cur.length) { groups.push(cur); cur = []; }
+            }
+            if (groups.length < 1 || groups.length > 2) continue;
+            const vals = groups.map(g => bannerDigit(g, size));
+            if (vals.includes(null)) continue;
+            return {
+                color: color === 1 ? 'red' : color === 2 ? 'green' : 'yellow',
+                seconds: Number(vals.join('')),
+                direction: null
+            };
+        }
+    }
+    return null;
+}
+
 function findCards(pixels, width, height, channels, includeDirection) {
     if (!(pixels instanceof Uint8Array) || !Number.isInteger(width) || !Number.isInteger(height) ||
         width <= 0 || height <= 0 || width * height > 3840 * 2160 ||
@@ -311,6 +434,13 @@ function findCards(pixels, width, height, channels, includeDirection) {
         // 去重：同一灯环若被扫描命中两次，只保留一个。
         if (cards.some(c => Math.hypot(c.ring.cx - ring.cx, c.ring.cy - ring.cy) < Math.max(c.ring.size, ring.size) * 0.6)) continue;
         cards.push({ring, light});
+    }
+    if (!cards.length) {
+        const floating = readFloatingBannerLight(image, width, height);
+        if (floating) {
+            if (!includeDirection) delete floating.direction;
+            cards.push({ring: {cx: width / 2, cy: height * 0.12, size: 30}, light: floating});
+        }
     }
     return cards;
 }

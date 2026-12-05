@@ -531,6 +531,7 @@ void VideoProducer::decode(const uint8_t *data, size_t len, bool end_of_au, bool
     auto sink = [this](const VideoFrame &f) { on_decoded(f); };
     const bool ok = raw_nal ? decoder_.feed_nal(data, len, sink, &derr, end_of_au, picture)
                             : decoder_.feed(data, len, sink, &derr, end_of_au, picture);
+    cluster_suppressed_.store(decoder_.cluster_suppressed());
     const bool decoding = decoder_.decoding();
     if (ok && decoding == decoding_)
         return;
