@@ -213,6 +213,70 @@ function runTick(rec) {
         boot4.action === 'restored' && !fs.existsSync(cf.ENV_FILE) && cf.readRecord().enabled === false,
         JSON.stringify({ boot4: boot4, rec: cf.readRecord() }));
 
+    /* 5b. Trial boot ending with a head-unit crash restart while carlife was
+     *     still running (own=false) still disarms at 1 failed boot (CarLife's
+     *     own unproven threshold 1, not recovery.js's 3). */
+    fs.writeFileSync(fakeLib, 'ELF-coverfix-trial-thresh');
+    cf.ensureRecord();
+    var rec5a = cf.makeRecovery(recovery.Recovery, {
+        bootId: 'boot-5a',
+        bootStep: true,
+        now: function () { return nowMs; },
+        wall: function () { return wallMs; },
+        bootTime: function () { return wallMs - 5000; },
+        crashKey: function () { return 5; },
+        log: function () {},
+    });
+    await runDecide(rec5a);
+    fs.writeFileSync(path.join(stateDir, 'shutdown-carlife'), 'boot-5a running crash ran up 20\n');
+    var rec5b = cf.makeRecovery(recovery.Recovery, {
+        bootId: 'boot-5b',
+        bootStep: true,
+        now: function () { return nowMs; },
+        wall: function () { return wallMs; },
+        bootTime: function () { return wallMs - 5000; },
+        crashKey: function () { return 5; },
+        log: function () {},
+    });
+    var boot5b = await runDecide(rec5b);
+    ok('trial boot with head-unit crash restart (own=false) disarms at threshold 1',
+        boot5b.action === 'restored' && !fs.existsSync(cf.ENV_FILE) && cf.readRecord().enabled === false,
+        JSON.stringify({ boot5b: boot5b, rec: cf.readRecord() }));
+
+    /* 5c. Healthy boot that ends with no shutdown mark while recmgr's crash
+     *     table grew (5 -> 7) counts as unknown=1 instead of clearing to 0. */
+    try { fs.unlinkSync(path.join(stateDir, 'shutdown-carlife')); } catch (e) {}
+    fs.writeFileSync(fakeLib, 'ELF-coverfix-crashkey');
+    cf.ensureRecord();
+    cf.markProven();
+    var recCk1 = cf.makeRecovery(recovery.Recovery, {
+        bootId: 'boot-ck1',
+        bootStep: true,
+        now: function () { return nowMs; },
+        wall: function () { return wallMs; },
+        bootTime: function () { return wallMs - 5000; },
+        crashKey: function () { return 5; },
+        log: function () {},
+    });
+    await runDecide(recCk1);
+    var stCk = JSON.parse(fs.readFileSync(cf.STATE_FILE, 'utf8'));
+    stCk.arm.confirmed = true;
+    fs.writeFileSync(cf.STATE_FILE, JSON.stringify(stCk) + '\n');
+    var recCk2 = cf.makeRecovery(recovery.Recovery, {
+        bootId: 'boot-ck2',
+        bootStep: true,
+        now: function () { return nowMs; },
+        wall: function () { return wallMs + 120000; },
+        bootTime: function () { return wallMs + 115000; },
+        crashKey: function () { return 7; },
+        log: function () {},
+    });
+    await runDecide(recCk2);
+    var stAfterCk = JSON.parse(fs.readFileSync(cf.STATE_FILE, 'utf8'));
+    ok('healthy boot with no mark + recmgr crashKey growth (5 -> 7) records unknown=1',
+        stAfterCk.unknown === 1 && stAfterCk.fails === 0,
+        JSON.stringify({ fails: stAfterCk.fails, unknown: stAfterCk.unknown }));
+
     /* 6. recmgr-seen gate: on a boot where recmgr has not loaded carlife's
      *    restart entry (the install boot — list newer than the boot), a fresh
      *    trial lib is not armed; carlife stays stock and the record stays

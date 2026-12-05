@@ -49,7 +49,11 @@ var STATE_FILE = path.join(STATE_DIR, 'carlife-boot-recovery.json');
 var STATE_LOCK = path.join(SHM_DIR, 'carlife-boot-recovery.json.lock');
 var MARK_FILE = path.join(STATE_DIR, 'shutdown-carlife');
 var RESTART_FILE = path.join(STATE_DIR, 'restart-requested');
+var DEPLOY_RESTART_FILE = path.join(path.dirname(STATE_DIR), 'mgu-deploy', 'restart-requested');
 var ENV_FILE = path.join(RUN_DIR, 'carlife.env');
+/* CarLife keeps stricter boot-failure thresholds (unproven trial disarms at 1
+ * failed boot, proven at 2), independent of recovery.js's carplay/aapd 5/3. */
+var THRESHOLD = { proven: 2, unknown: 2, unproven: 1 };
 var RESULT_FILE = path.join(RUN_DIR, 'carlife.result');
 var ARM_ERROR_FILE = path.join(STATE_DIR, 'inmem-carlife.armerror');
 
@@ -240,6 +244,7 @@ function makeRecovery(RecoveryCtor, opts) {
         stateLock: STATE_LOCK,
         mark: MARK_FILE,
         restart: RESTART_FILE,
+        deployRestart: DEPLOY_RESTART_FILE,
         restartInfo: restartInfo,
         pending: path.join(SHM_DIR, 'carlife-pending'),
         killed: path.join(SHM_DIR, 'carlife-killed'),
@@ -332,7 +337,7 @@ function makeRecovery(RecoveryCtor, opts) {
             cb({ action: 'idle' });
             return;
         }
-        var limit = recoveryMod.THRESHOLD[k] || 1;
+        var limit = THRESHOLD[k] || 1;
         if (st.prev && st.prev.own && st.fails > 0 && target.crashThreshold) {
             limit = Math.min(limit, target.crashThreshold);
         }
@@ -384,44 +389,40 @@ function makeRecovery(RecoveryCtor, opts) {
 function _readText(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { return ''; } }
 
 function _endOf(t, armRec, now, started, crashKey, seenMtimes) {
-    var recoveryMod = require('./recovery.js');
     var text = _readText(t.mark);
     var m = /^(\S+) (running|failed|stopped)( crash)?( ran)?(?: up (\d+))?\s*$/.exec(text);
     var mark = (m && m[1] === armRec.boot)
-        ? { state: m[2], crash: !!m[3], ran: !!m[4], up: m[5] === undefined ? null : parseInt(m[5], 10) }
+        ? { state: m[2], crash: !!m[3], ran: !!m[4], up: m[5] === undefined ? null : parseInt(m[5], 10), text: text.trim().slice(0, 160) }
         : null;
     var longRun = !!mark && mark.up !== null && mark.up * 1000 >= 60000;
-    var asked = _readText(t.restart).trim() === armRec.boot;
-    var restartHit = false;
+    var asked = _readText(t.restart).trim() === armRec.boot ||
+        (!!t.deployRestart && _readText(t.deployRestart).trim() === armRec.boot);
+    var times = (seenMtimes || []).slice();
     if (!mark && armRec.at) {
-        var times = (seenMtimes || []).slice();
         t.restartInfo.forEach(function (f) { try { times.push(fs.statSync(f).mtime.getTime()); } catch (e) {} });
-        restartHit = times.some(function (at) {
-            return at >= armRec.at - 1000 && at <= now + 1000 && (started === null || at <= started + 1000);
-        });
     }
+    var restartHit = !mark && !!armRec.at && times.some(function (at) {
+        return at >= armRec.at - 1000 && at <= now + 1000 && (started === null || at <= started + 1000);
+    });
     var crash = mark ? mark.crash : restartHit;
-    var off = null;
-    if (!mark && !crash && armRec.seen && armRec.at && started !== null &&
-        armRec.seen >= recoveryMod.CLOCK_FLOOR_MS && armRec.at >= recoveryMod.CLOCK_FLOOR_MS &&
-        armRec.seen >= armRec.at && started >= armRec.seen && started <= now + 1000 &&
-        armRec.lastAt && armRec.at - armRec.lastAt >= 120000) {
-        off = started - armRec.seen;
-    }
-    var parked = false;
-    if (off !== null && off >= 180000 && typeof armRec.crashKey === 'number') {
-        var key = crashKey();
-        if (typeof key === 'number' && key <= armRec.crashKey) parked = true;
+    var key = null, failure = false, untold = false, undated = false;
+    if (!mark && !crash && armRec.confirmed) {
+        undated = !!armRec.at && times.some(function (at) { return at >= armRec.at - 1000; });
+        key = typeof armRec.crashKey === 'number' ? crashKey() : null;
+        untold = typeof key !== 'number';
+        failure = !untold && key > armRec.crashKey;
     }
     return {
         state: mark ? mark.state : null,
         crash: crash,
-        orderly: armRec.clean || asked || (!!mark && !mark.crash && longRun) || parked,
+        orderly: armRec.clean || asked || (!!mark && !mark.crash && longRun),
         neverRan: !!mark && mark.state === 'stopped' && !mark.ran && !armRec.ran && !armRec.crashes,
         explained: false,
+        mark: mark ? mark.text : null,
         asked: asked,
-        off: off,
-        parked: parked,
+        failure: failure,
+        undated: undated,
+        untold: untold,
     };
 }
 
