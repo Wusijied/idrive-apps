@@ -126,6 +126,11 @@ const PROMPT_POSITION_KEYS = {
     'cluster-turn': ['cluster_turn_offset_x', 'cluster_turn_offset_y'],
     'cluster-eta': ['cluster_eta_offset_x', 'cluster_eta_offset_y']
 };
+const PROMPT_SCALE_KEYS = {
+    turn: 'hud_turn_scale_pct', eta: 'hud_eta_scale_pct',
+    'cluster-turn': 'cluster_turn_scale_pct', 'cluster-eta': 'cluster_eta_scale_pct'
+};
+const PROMPT_SCALE_PCTS = [70, 80, 90, 100, 110, 120, 130];
 const HUD_FADES = [0, 8, 15, 25];
 const HUD_FONT_PCTS = [100, 110, 120, 130, 140, 150, 90];
 /* how long a load waits for the render to show the stored settings */
@@ -956,7 +961,7 @@ class WazeClusterControl extends EventEmitter {
         if (target === 'cluster-turn' || target === 'cluster-eta') {
             return this.canChooseShownOn() && this.clusterOn() === true && this.hudPromptOffset(target) !== null;
         }
-        return this.shownOn() !== 'simple' && this.canChangeHudSize() && this.hudPromptOffset(target) !== null;
+        return this.canChangeHudSize() && this.hudPromptOffset(target) !== null;
     }
     hudPromptOffset(target) {
         const keys = PROMPT_POSITION_KEYS[target];
@@ -983,6 +988,37 @@ class WazeClusterControl extends EventEmitter {
         this._write([[null, { cmd: 'hud-prompt-pos', prompt: target, hud_x: x, hud_y: y }]]);
         this.emit('change');
     }
+    canScaleHudPrompt(target) {
+        return !!PROMPT_SCALE_KEYS[target] && this._promptSettings && this.canMoveHudPrompt(target);
+    }
+    hudPromptScale(target) {
+        const key = PROMPT_SCALE_KEYS[target];
+        if (!key || !this._promptSettings) return null;
+        const scale = this._askedPromptScale && this._askedPromptScale[target] != null
+            ? this._askedPromptScale[target] : this._promptSettings[key];
+        return Number.isInteger(scale) && PROMPT_SCALE_PCTS.includes(scale) ? scale : 100;
+    }
+    hudPromptScaleText(target) {
+        const scale = this.hudPromptScale(target);
+        return scale == null ? t('Scale: {0}', '—') : t('Scale: {0}', t('{0} %', scale));
+    }
+    cycleHudPromptScale(target) {
+        if (!this.canScaleHudPrompt(target)) return;
+        const cur = this.hudPromptScale(target);
+        const next = PROMPT_SCALE_PCTS[(PROMPT_SCALE_PCTS.indexOf(cur) + 1) % PROMPT_SCALE_PCTS.length];
+        if (!this._askedPromptScale) this._askedPromptScale = {};
+        this._askedPromptScale[target] = next;
+        clearTimeout(this._askedPromptScaleTimer);
+        this._askedPromptScaleTimer = setTimeout(() => {
+            this._askedPromptScale = null;
+            this.emit('change');
+        }, HUD_ASKED_MS);
+        const key = PROMPT_SCALE_KEYS[target];
+        const patch = {};
+        patch[key] = next;
+        this._write([[null, { cmd: 'hud-prompt-scale', prompt: target, hud_scale_pct: next }]]);
+        this.emit('change');
+    }
     _notePromptSettings(settings) {
         if (!settings || typeof settings !== 'object') return;
         this._promptSettings = settings;
@@ -993,6 +1029,13 @@ class WazeClusterControl extends EventEmitter {
                 delete this._askedPromptPos[target];
             }
         });
+        if (this._askedPromptScale) {
+            Object.keys(PROMPT_SCALE_KEYS).forEach((target) => {
+                const asked = this._askedPromptScale[target];
+                const key = PROMPT_SCALE_KEYS[target];
+                if (asked != null && settings[key] === asked) delete this._askedPromptScale[target];
+            });
+        }
     }
     _setHudPos(x, y) {
         this._askedPos = [x, y];
@@ -1633,5 +1676,5 @@ class WazeClusterControl extends EventEmitter {
 module.exports = {
     WazeClusterControl, LineSocket,
     RENDER_PATH, PATCH_PATH, PENDING_PATH, AA_PENDING_PATH, BOOT_ID_PATH,
-    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, renderCommands
+    SIZE, SAFE, ZOOM_STEP, RESTART_FAILED, SHOWN_ON, HUD_SIZE_STEPS, PROMPT_SCALE_PCTS, renderCommands
 };

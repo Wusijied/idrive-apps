@@ -13,7 +13,10 @@ const PanelOutput = require('../../../native/waze-on-cluster/hud/hud_panel_outpu
 const font = new Font(require('../../../native/waze-on-cluster/hud/hud_font_data.js'));
 const route = nav.snapshot({
     state: 'navigating', direction: 'left', distanceM: 320, nextRoad: '示例道路',
-    remainingTimeS: 900, remainingDistanceM: 12500
+    remainingTimeS: 900, remainingDistanceM: 12500, lanes: [
+        { directions: ['straight'], recommended: true, follow: ['straight'] },
+        { directions: ['left'], recommended: true, follow: ['left'] }
+    ]
 });
 const frames = prompts.render(route, font, 1800000000000);
 assert.strictEqual(frames.showTurn, true);
@@ -24,6 +27,8 @@ assert(frames.turn.some((value, i) => i % 4 === 3 && value > 0), 'turn card has 
 assert(frames.eta.some((value, i) => i % 4 === 3 && value > 0), 'ETA capsule has visible pixels');
 assert.strictEqual(frames.turn[3], 0, 'turn prompt background remains transparent');
 assert.strictEqual(frames.eta[3], 0, 'ETA prompt background remains transparent');
+assert(frames.turn.some((value, i) => i % 4 === 0 && value === 0 && frames.turn[i + 1] === 187 && frames.turn[i + 2] === 255),
+    'turn prompt uses the blue navigation instruction color');
 
 const inactive = prompts.render(nav.snapshot({ state: 'inactive' }), font, 1800000000000);
 assert.strictEqual(inactive.showTurn, false);

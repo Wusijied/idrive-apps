@@ -103,7 +103,7 @@ class StructuredHud extends EventEmitter {
     }
 
     _applyStatus(msg) {
-        const prevKey = JSON.stringify([this.supported, this.enabled, this.suspended, this.state, this.keepShown, this.hudWidthPct, this.hudOffset, this.hudFontPct, this.hudStyle, this.nativeGuidance, this.validation]);
+        const prevKey = JSON.stringify([this.supported, this.enabled, this.suspended, this.state, this.keepShown, this.hudWidthPct, this.hudOffset, this.hudFontPct, this.hudStyle, this.hudTurnScalePct, this.hudEtaScalePct, this.nativeGuidance, this.validation]);
         const prevReason = this.reason;
         const wasValidating = this.validation !== null;
         this.supported = msg.supported === true;
@@ -115,6 +115,8 @@ class StructuredHud extends EventEmitter {
         this.hudWidthPct = typeof msg.hud_width_pct === 'number' ? msg.hud_width_pct : null;
         this.hudOffset = typeof msg.hud_offset_x === 'number' && typeof msg.hud_offset_y === 'number' ? [msg.hud_offset_x, msg.hud_offset_y] : null;
         this.hudFontPct = typeof msg.hud_simple_font_pct === 'number' ? msg.hud_simple_font_pct : null;
+        this.hudTurnScalePct = typeof msg.hud_turn_scale_pct === 'number' ? msg.hud_turn_scale_pct : 100;
+        this.hudEtaScalePct = typeof msg.hud_eta_scale_pct === 'number' ? msg.hud_eta_scale_pct : 100;
         const style = msg.hud_simple_style;
         // 风格只有 1–3，后端已把其他编号换成 1；这里只接受合法值。
         this.hudStyle = Number.isInteger(style) && style >= 1 && style <= 3 ? style : null;
@@ -129,7 +131,7 @@ class StructuredHud extends EventEmitter {
         if (this.state === 'unavailable' && this.reason && this.reason !== prevReason) {
             this.log.warn(`HUD simple unavailable: ${this.reason}`);
         }
-        const nextKey = JSON.stringify([this.supported, this.enabled, this.suspended, this.state, this.keepShown, this.hudWidthPct, this.hudOffset, this.hudFontPct, this.hudStyle, this.nativeGuidance, this.validation]);
+        const nextKey = JSON.stringify([this.supported, this.enabled, this.suspended, this.state, this.keepShown, this.hudWidthPct, this.hudOffset, this.hudFontPct, this.hudStyle, this.hudTurnScalePct, this.hudEtaScalePct, this.nativeGuidance, this.validation]);
         if (nextKey !== prevKey) this.emit('change');
     }
 

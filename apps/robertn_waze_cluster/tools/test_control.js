@@ -545,6 +545,12 @@ test('HUD turn and ETA prompts have independent saved positions', async (render,
     await until('ETA position saved', () => patch.map.hud_eta_offset_x === -10 && patch.map.hud_eta_offset_y === -10);
     assert.deepStrictEqual(c.hudPromptOffset('turn'), [10, 10]);
     assert.deepStrictEqual(c.hudPromptOffset('eta'), [-10, -10]);
+    c.cycleHudPromptScale('turn');
+    await until('turn prompt scale saved', () => patch.map.hud_turn_scale_pct === 110);
+    c.cycleHudPromptScale('eta');
+    await until('ETA prompt scale saved', () => patch.map.hud_eta_scale_pct === 110);
+    assert.strictEqual(c.hudPromptScale('turn'), 110, 'turn plugin scale is independent');
+    assert.strictEqual(c.hudPromptScale('eta'), 110, 'ETA plugin scale is independent');
     c.centreHud('turn');
     await until('turn prompt centred', () => patch.map.hud_turn_offset_x === 0 && patch.map.hud_turn_offset_y === 0);
     assert.deepStrictEqual(c.hudPromptOffset('eta'), [-10, -10], 'centring turn does not move ETA');

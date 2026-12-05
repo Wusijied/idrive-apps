@@ -6,9 +6,10 @@ iDrive 7. It can also show it on the head-up display (experimental).
 - **CarPlay:** Waze, Apple Maps or Google Maps. During a route, Apple Maps
   and Google Maps also show their arrival-time card on the cluster.
 - **Android Auto:** Google Maps.
-- During navigation, a turn prompt appears at the top of the cluster and an
-  arrival-time capsule at the bottom. They clear when the route ends or the
-  map is turned off.
+- During navigation, a turn prompt with distance, instruction, road and
+  recommended lanes appears at the top of the cluster and an arrival card
+  with remaining distance, remaining time and ETA appears at the bottom.
+  They clear when the route ends or the map is turned off.
 
 Whether your car and its software are supported can differ for CarPlay and
 Android Auto. The app's **Status** for each tells you.
@@ -69,7 +70,11 @@ No. Leave them alone unless something is wrong.
 简洁模式通过 BMW 的 `GuidanceEventList / HUD.RB.Main` 只读查询获取转向、距离、
 指令和剩余行程。车道只在引导与当前转向的路线位置唯一匹配时显示。原生数据缺少车道时，
 应用会继续查询，只补充同一路口且仍有效的车道。虚实线跟随数据，未知边界留空。
-结束导航、查询失败或连接断开时清除失效的引导。四套风格共享同一份导航数据。
+三种简洁 HUD 风格统一在顶部突出转向、距离、道路和推荐车道，在底部显示剩余路程、
+剩余时间和预计到达，显示文案以中文为主。
+顶部转向插件和底部到达插件的背景透明，可在设置的“Position target”中分别移动、
+并按 70%–130% 放大或缩小。
+结束导航、查询失败或连接断开时清除失效的引导。三套风格共享同一份导航数据。
 实车可见范围、原厂导航元素是否重叠，以及具体地图在各固件上返回哪些字段，需以实车为准。
 
 红绿灯识别使用 CarPlay 仪表视频帧。即使仪表地图关闭，简洁模式也会在仪表视频流已连接且

@@ -210,6 +210,29 @@
         }
         return [distance, time];
     }
+    function tripRows(state) {
+        var rows = [];
+        if (state.remainingDistanceM !== null) {
+            var d = nav.distance(state.remainingDistanceM);
+            rows.push(['剩余路程', d.value + (d.unit ? ' ' + d.unit : '')]);
+        }
+        if (state.remainingTimeS !== null) rows.push(['剩余时间', Math.ceil(state.remainingTimeS / 60) + ' 分钟']);
+        else if (state.arrivalUnix !== null && !state.arrivalClock) {
+            var dt = new Date((state.arrivalUnix + 8 * 3600) * 1000);
+            rows.push(['预计到达', ('0' + dt.getUTCHours()).slice(-2) + ':' + ('0' + dt.getUTCMinutes()).slice(-2)]);
+        }
+        if (state.arrivalClock) rows.push(['预计到达', state.arrivalClock]);
+        return rows;
+    }
+    function drawTripRows(s, state, x, y, width, fs) {
+        var rows = tripRows(state);
+        var labelSize = safeFont(15 * fs), valueSize = safeFont(17 * fs);
+        rows.slice(0, 3).forEach(function(row, i) {
+            var rowY = y + i * 18;
+            s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(width * 0.48));
+            s.text(row[1], safeX(x + width * 0.48), safeY(rowY), valueSize, WHITE, safeW(width * 0.52));
+        });
+    }
     // Pencil「453×200 安全区」映射到默认 454×272（y=104）HUD 图层，1.76× 超采样并支持实时缩放与位移。
     var HUD_LAYER_X = 173, HUD_LAYER_Y = 104, HUD_LAYER_W = 454, HUD_LAYER_H = 272;
     var SAFE_FRAME_X = 173.5, SAFE_FRAME_Y = 140;
@@ -401,13 +424,17 @@
         var title = state.exitLabel;
         var road = state.nextRoad || state.instruction;
         var roadSize = safeFont(22 * fs);
+        var instruction = directionLabel(state.direction);
+        if (instruction) {
+            text(instruction, safeX(230), safeY(67), safeFont(18 * fs), [0, 187, 255], safeW(222));
+        }
         if (title) {
             var badgeH = safeH(Math.round(28 * fs));
             var badgeWidth = Math.min(safeW(222), s.measure(title, roadSize) + safeW(12));
-            rect(safeX(230), safeY(70), badgeWidth, badgeH, safeH(3), TRACK);
-            text(title, safeX(230) + safeW(6), safeY(70), roadSize, WHITE, badgeWidth - safeW(12));
+            rect(safeX(230), safeY(88), badgeWidth, badgeH, safeH(3), TRACK);
+            text(title, safeX(230) + safeW(6), safeY(88), roadSize, WHITE, badgeWidth - safeW(12));
         } else if (road) {
-            text(road, safeX(230), safeY(71), roadSize, WHITE, safeW(222));
+            text(road, safeX(230), safeY(88), roadSize, WHITE, safeW(222));
         }
         if (state.initialDistanceM > 0 && state.distanceM !== null) {
             rect(safeX(230), safeY(114), safeW(222), safeH(3.5), safeH(1.75), TRACK);
@@ -415,14 +442,8 @@
             if (progress > 0) rect(safeX(230), safeY(114), safeW(222 * progress), safeH(3.5), safeH(1.75), WHITE);
         }
 
-        // 3. 底栏：左侧时间优先 ETA + 右侧透明底青绿推荐车道与虚实线
-        var eta = trip(state);
-        if (eta[1]) {
-            text(eta[1], safeX(0), safeY(148), safeFont(19 * fs), WHITE, safeW(140));
-            if (eta[0]) etaSecondLine(s, eta[0], 148 + Math.round(26 * fs), safeFont(15 * fs), 140, eta[1], 148, safeFont(19 * fs));
-        } else if (eta[0]) {
-            text(eta[0], safeX(0), safeY(152), safeFont(18 * fs), WHITE, safeW(140));
-        }
+        // 3. 底栏：剩余路程、剩余时间、预计到达 + 右侧推荐车道
+        drawTripRows(s, state, 0, 146, 140, fs);
         if (state.lanes.length) {
             var laneY = 142, laneH = 56, laneW = 256 / state.lanes.length;
             state.lanes.forEach(function(lane, i) {
@@ -549,20 +570,6 @@
         if (type === 'dashed') {
             for (var i = 0; i < 4; i++) s.rect(safeX(x), safeY(y + i * 12), safeW(0.9), safeH(7), 0, LANE_LINE, 1);
         }
-    }
-    function formatEtaCompact(state) {
-        var parts = [];
-        if (state.arrivalClock) parts.push(state.arrivalClock + ' 到达');
-        else if (state.remainingTimeS !== null) parts.push(Math.ceil(state.remainingTimeS / 60) + ' 分钟');
-        else if (state.arrivalUnix !== null) {
-            var dt = new Date((state.arrivalUnix + 8 * 3600) * 1000);
-            parts.push(('0' + dt.getUTCHours()).slice(-2) + ':' + ('0' + dt.getUTCMinutes()).slice(-2) + ' 到达');
-        }
-        if (state.remainingDistanceM !== null) {
-            var d = nav.distance(state.remainingDistanceM);
-            parts.push(d.value + ' ' + d.unit);
-        }
-        return parts.join(' · ');
     }
     // 限速牌和电子眼。C 是当前路段限速，K 是电子眼限速（state.speedCamera）。
     // - 没有电子眼：画一块 C。
@@ -711,7 +718,7 @@
 
         // 2. 顶部中间动作副标题 + 大号目标路名 + 右上角白底红圈限速
         var sub = state.exitLabel || directionLabel(state.direction);
-        if (sub) text(sub, safeX(contentX), safeY(5), safeFont(17 * fs), [158, 166, 176], safeW(240));
+        if (sub) text(sub, safeX(contentX), safeY(5), safeFont(17 * fs), [0, 187, 255], safeW(240));
         var road = state.nextRoad || state.instruction;
         if (road) text(road, safeX(contentX), safeY(28), safeFont(27 * fs), WHITE, safeW(242));
         drawStyleAlerts(s, state, 2);
@@ -748,12 +755,7 @@
             rect(safeX(8), safeY(158), safeW(438), safeH(1), 0, [42, 46, 52], 1);
         }
         if (state.currentRoad) text(state.currentRoad, safeX(8), safeY(170), safeFont(19 * fs), [152, 160, 170], safeW(215));
-        var etaLine = formatEtaCompact(state);
-        if (etaLine) {
-            var esz = safeFont(15.5 * fs);
-            var ew = Math.min(safeW(215), s.measure(etaLine, esz));
-            text(etaLine, safeX(446) - ew, safeY(173), esz, WHITE, safeW(215));
-        }
+        drawTripRows(s, state, 230, 166, 216, fs);
         return s.pixels;
     }
     // 方案 D（合并优化版）。设计稿 906×400 @2x 正好是 453×200 安全区，坐标按设计稿除以 2。
@@ -828,7 +830,7 @@
         var subSize = safeFont(16 * fs);
         if (sub) {
             sub = s.fitText(sub, subSize, safeW(titleRight - contentX));
-            text(sub, safeX(contentX), centeredTextY(s, sub, 20, subSize), subSize, D_SUB);
+            text(sub, safeX(contentX), centeredTextY(s, sub, 20, subSize), subSize, [0, 187, 255]);
         }
         var road = state.nextRoad || state.instruction;
         var roadSize = safeFont(29 * fs);
@@ -859,15 +861,10 @@
             var p = 1 - Math.min(1, state.distanceM / state.initialDistanceM);
             if (p > 0) rect(safeX(14), safeY(157.5), safeW(425 * p), safeH(5), safeH(2.5), WHITE);
         }
-        var etaLine = formatEtaCompact(state), esz = safeFont(15.5 * fs), etaW = 0;
-        if (etaLine) {
-            etaLine = s.fitText(etaLine, esz, safeW(215));
-            etaW = s.measure(etaLine, esz) / SAFE_SCALE_X;
-            text(etaLine, safeX(439 - etaW), centeredTextY(s, etaLine, 178, esz), esz, D_SUB);
-        }
+        drawTripRows(s, state, 223, 160, 216, fs);
         if (state.currentRoad) {
             var crSize = safeFont(19 * fs);
-            var cr = s.fitText(state.currentRoad, crSize, safeW(439 - 14 - etaW - 16));
+            var cr = s.fitText(state.currentRoad, crSize, safeW(193));
             text(cr, safeX(14), centeredTextY(s, cr, 178, crSize), crSize, WHITE, 0, true);
         }
         return s.pixels;
@@ -877,7 +874,45 @@
     function normalizeStyle(style) {
         return Number.isInteger(style) && style >= 1 && style <= STYLE_COUNT ? style : 1;
     }
-    function render(raw, font, validationLabel, fontPct, style) {
+    function movePluginZone(pixels, top, bottom, offset) {
+        if (!offset) return pixels;
+        var dx = Number.isInteger(offset[0]) ? offset[0] : 0;
+        var dy = Number.isInteger(offset[1]) ? offset[1] : 0;
+        var scale = Number.isInteger(offset[2]) && offset[2] >= 70 && offset[2] <= 130 ? offset[2] / 100 : 1;
+        if (dx === 0 && dy === 0 && scale === 1) return pixels;
+        var copy = new Uint8Array(pixels);
+        for (var y = top; y < bottom; y++) for (var x = 0; x < W; x++) {
+            var p = (y * W + x) * 4;
+            pixels[p] = 0; pixels[p + 1] = 0; pixels[p + 2] = 0; pixels[p + 3] = 0;
+        }
+        var zoneCenterY = (top + bottom) / 2;
+        var outX0 = Math.floor(W / 2 - W * scale / 2) + dx;
+        var outX1 = Math.ceil(W / 2 + W * scale / 2) + dx;
+        var outY0 = Math.floor(zoneCenterY - (bottom - top) * scale / 2) + dy;
+        var outY1 = Math.ceil(zoneCenterY + (bottom - top) * scale / 2) + dy;
+        for (var oy = outY0; oy < outY1; oy++) {
+            if (oy < 0 || oy >= H) continue;
+            var sy = top + (oy - dy - zoneCenterY) / scale + zoneCenterY;
+            if (sy < top || sy >= bottom) continue;
+            for (var ox = outX0; ox < outX1; ox++) {
+                if (ox < 0 || ox >= W) continue;
+                var sx = W / 2 + (ox - dx - W / 2) / scale;
+                if (sx < 0 || sx >= W) continue;
+                var from = (Math.floor(sy) * W + Math.floor(sx)) * 4, to = (oy * W + ox) * 4;
+                pixels[to] = copy[from]; pixels[to + 1] = copy[from + 1];
+                pixels[to + 2] = copy[from + 2]; pixels[to + 3] = copy[from + 3];
+            }
+        }
+        return pixels;
+    }
+    function movePluginZones(pixels, state, turnOffset, etaOffset) {
+        if (!state || state.state !== 'navigating') return pixels;
+        var turnTop = Math.max(0, Math.floor(safeY(0))), turnBottom = Math.min(H, Math.ceil(safeY(145)));
+        var etaTop = turnBottom, etaBottom = Math.min(H, Math.ceil(safeY(200)));
+        pixels = movePluginZone(pixels, turnTop, turnBottom, turnOffset);
+        return movePluginZone(pixels, etaTop, etaBottom, etaOffset);
+    }
+    function render(raw, font, validationLabel, fontPct, style, turnOffset, etaOffset) {
         var state = nav.snapshot(raw), s = new Surface(font);
         // 每帧先统一决定车道亮灭，各风格的底块、底线和箭头都按这个结果画。
         state.lanes = state.lanes.map(function(lane) {
@@ -908,14 +943,16 @@
             }
             return s.pixels;
         }
-        if (style === 2) return renderStyle2(s, state, validationLabel, fs, dfs);
-        if (style === 3) return renderStyle3(s, state, validationLabel, fs, dfs);
-        return renderStyle1(s, state, validationLabel, fs, dfs);
+        var pixels;
+        if (style === 2) pixels = renderStyle2(s, state, validationLabel, fs, dfs);
+        else if (style === 3) pixels = renderStyle3(s, state, validationLabel, fs, dfs);
+        else pixels = renderStyle1(s, state, validationLabel, fs, dfs);
+        return movePluginZones(pixels, state, turnOffset, etaOffset);
     }
     function strings(state) {
         // 字体在浏览器中按需准备。数字和固定状态文案也包含在内。
         return [state.currentRoad || '', state.nextRoad || '', state.instruction || '', state.exitLabel || '',
-            trip(nav.snapshot(state)).join(' '), '0123456789.—mk正在重新规划路线已到达目的地'];
+            trip(nav.snapshot(state)).join(' '), '剩余路程剩余时间预计到达分分钟公里0123456789.—mk正在重新规划路线已到达目的地'];
     }
     // 单独画一个箭头，供验收测试和预览使用：size×size 的 64×64 视图放在左上角。
     function renderArrow(key, lit, size, on, bg) {

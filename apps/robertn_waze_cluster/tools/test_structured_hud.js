@@ -430,7 +430,8 @@ async function main() {
     const lanes = [{ directions: ['left'], recommended: true },
         { directions: ['left'], recommended: true, leftBoundary: 'dashed' },
         { directions: ['straight'], leftBoundary: 'solid' }, { directions: ['right'] }];
-    const laneView = { state: 'navigating', lanes };
+    const laneView = { state: 'navigating', direction: 'left', nextRoad: '示例道路',
+        distanceM: 320, remainingDistanceM: 12500, remainingTimeS: 900, lanes };
     const pixels = renderer.render(laneView, laneFont, null, 100, 1);
     // 风格只有 1–3，其他编号（包括旧版本的 4–6）一律按风格 1。
     for (const other of [undefined, 0, 4, 5, 6, 2.5, '2']) {
@@ -443,6 +444,17 @@ async function main() {
     assert.strictEqual(at(685, 337)[3], 0, '未知边界不画线');
     assert.deepStrictEqual(at(401, 405), [84, 245, 165, 255], '推荐车道显示绿色底线');
     assert.strictEqual(at(367, 318)[3], 0, '推荐车道保持透明底');
+    let blueInstruction = false;
+    for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i] === 0 && pixels[i + 1] === 187 && pixels[i + 2] === 255 && pixels[i + 3] === 255) {
+            blueInstruction = true;
+            break;
+        }
+    }
+    assert(blueInstruction, '简洁 HUD 顶部转向文案使用蓝色');
+    const moved = renderer.render(laneView, laneFont, null, 100, 1, [40, 20, 120], [-30, -10, 80]);
+    assert(!Buffer.from(moved).equals(Buffer.from(pixels)), '简洁 HUD 顶部和底部插件可以独立移动');
+    assert.strictEqual(moved.length, pixels.length, '移动插件不改变 HUD 画布尺寸');
     assert.strictEqual(nav.snapshot({ lanes: [{ directions: [] }, lanes[2]] }).lanes.length, 2, '无箭头车道保留边界位置');
     console.log('通过：风格 1 推荐绿线、透明底、实际虚实边界与未知边界隐藏，非法风格编号按风格 1');
     testArrowLighting();

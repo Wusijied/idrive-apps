@@ -88,7 +88,7 @@ function ask(obj) {
             buf.split('\n').forEach(function (l) {
                 var m = null;
                 try { m = JSON.parse(l); } catch (e) {}
-                if (m && /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-simple|hud-fade)-reply$/.test(m.ev)) { s.end(); resolve(m); }
+                if (m && /^(cluster|hud|hud-size|hud-pos|hud-keep-shown|hud-prompt-pos|hud-prompt-scale|hud-simple|hud-fade)-reply$/.test(m.ev)) { s.end(); resolve(m); }
             });
         });
         s.on('error', reject);
@@ -154,9 +154,18 @@ function ok(name, cond) {
     ok('a prompt position outside its visible area is refused', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
     r = await ask({ cmd: 'hud-prompt-pos', prompt: 'unknown', hud_x: 0, hud_y: 0 });
     ok('an unknown prompt is refused without changing settings', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
+    r = await ask({ cmd: 'hud-prompt-scale', prompt: 'turn', hud_scale_pct: 110 });
+    ok('the turn prompt scale is saved independently', r.ok && r.hud_turn_scale_pct === 110 &&
+        /hud_turn_scale_pct = 110\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    r = await ask({ cmd: 'hud-prompt-scale', prompt: 'eta', hud_scale_pct: 80 });
+    ok('the ETA prompt scale does not replace the turn prompt scale', r.ok && r.hud_eta_scale_pct === 80 &&
+        /hud_turn_scale_pct = 110\nhud_eta_scale_pct = 80\n$/.test(fs.readFileSync(STATE, 'utf8')));
+    state = fs.readFileSync(STATE, 'utf8');
+    r = await ask({ cmd: 'hud-prompt-scale', prompt: 'turn', hud_scale_pct: 105 });
+    ok('an invalid prompt scale is refused without changing settings', !r.ok && fs.readFileSync(STATE, 'utf8') === state);
     r = await ask({ cmd: 'hud-keep-shown', on: 1 });
     ok('the HUD map kept shown over pop-ups is saved next to them', r.ok && r.hud_keep_shown === 1 &&
-        /hud_offset_y = 0\nhud_turn_offset_x = 20\nhud_turn_offset_y = -10\nhud_eta_offset_x = -30\nhud_eta_offset_y = 10\nhud_keep_shown = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
+        /hud_offset_y = 0\nhud_turn_offset_x = 20\nhud_turn_offset_y = -10\nhud_eta_offset_x = -30\nhud_eta_offset_y = 10\nhud_turn_scale_pct = 110\nhud_eta_scale_pct = 80\nhud_keep_shown = 1\n$/.test(fs.readFileSync(STATE, 'utf8')));
     r = await ask({ cmd: 'hud-keep-shown', on: 0 });
     ok('giving way again replaces it', r.ok && r.hud_keep_shown === 0 && /hud_keep_shown = 0\n$/.test(fs.readFileSync(STATE, 'utf8')));
     state = fs.readFileSync(STATE, 'utf8');

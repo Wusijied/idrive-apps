@@ -105,6 +105,62 @@ function distanceText(meters) {
     var d = nav.distance(meters);
     return d.value + (d.unit ? ' ' + d.unit : '');
 }
+function directionText(direction) {
+    return {
+        left: '前方左转',
+        right: '前方右转',
+        straight: '继续直行',
+        slight_left: '稍向左转',
+        slight_right: '稍向右转',
+        sharp_left: '前方急左转',
+        sharp_right: '前方急右转',
+        uturn: '掉头',
+        arrive: '即将到达',
+        roundabout: '进入环岛',
+        merge_left: '向左合流',
+        merge_right: '向右合流'
+    }[direction] || '';
+}
+function laneRow(turn, lanes) {
+    if (!lanes || !lanes.length) return;
+    var width = 24, gap = 8, start = 290;
+    lanes.slice(0, 4).forEach(function(lane, i) {
+        var laneDirection = null;
+        if (lane.recommended && lane.follow && lane.follow.length) laneDirection = lane.follow[0];
+        else if (lane.recommended && lane.directions && lane.directions.length) laneDirection = lane.directions[0];
+        var key = lane.directions && lane.directions.length > 1 ? nav.laneIcon(lane.directions) : null;
+        if (!key) key = laneDirection && arrows.keyFor(laneDirection);
+        if (!key) key = lane.directions && lane.directions.length ? arrows.keyFor(lane.directions[0]) : null;
+        if (!key) return;
+        var x = start + i * (width + gap), y = 72;
+        var surface = turn;
+        var geometry = arrows.geometry(key);
+        if (!geometry) return;
+        var all = geometry.branches.reduce(function(contours, branch) {
+            return contours.concat(branch.contours);
+        }, geometry.extra);
+        var color = lane.recommended ? [61, 220, 151] : [125, 131, 140];
+        all.forEach(function(contour) {
+            var points = contour.map(function(p) { return [x + p[0] * width / 64, y + p[1] * width / 64]; });
+            var minY = Math.max(0, Math.floor(Math.min.apply(null, points.map(function(p) { return p[1]; }))));
+            var maxY = Math.min(surface.h, Math.ceil(Math.max.apply(null, points.map(function(p) { return p[1]; }))));
+            for (var py = minY; py < maxY; py++) {
+                var scan = py + 0.5, intersections = [];
+                for (var i2 = 0; i2 < points.length; i2++) {
+                    var a = points[i2], b = points[(i2 + 1) % points.length];
+                    if ((a[1] <= scan && b[1] > scan) || (b[1] <= scan && a[1] > scan))
+                        intersections.push(a[0] + (scan - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+                }
+                intersections.sort(function(a, b) { return a - b; });
+                for (var j = 0; j + 1 < intersections.length; j += 2) {
+                    for (var px = Math.max(0, Math.floor(intersections[j]));
+                         px < Math.min(surface.w, Math.ceil(intersections[j + 1])); px++) surface.pixel(px, py, color, 1);
+                }
+            }
+        });
+        if (lane.recommended) turn.roundRect(x + 3, y + 25, width - 6, 2, 1, [61, 220, 151], 1);
+    });
+}
 function render(state, font, now) {
     var turn = new Surface(TURN_W, TURN_H, font);
     var eta = new Surface(ETA_W, ETA_H, font);
@@ -114,16 +170,27 @@ function render(state, font, now) {
         turn.arrow(state.direction, 16, 18, 64);
         var distance = distanceText(state.distanceM);
         turn.text(distance, 94, 12, 38, [255, 255, 255], 286);
-        turn.text(state.nextRoad || state.exitLabel || state.instruction || '', 96, 61, 20, [206, 220, 232], 282);
+        var instruction = directionText(state.direction) || state.instruction || state.exitLabel || '';
+        turn.text(instruction, 96, 57, 20, [0, 187, 255], 188);
+        var road = state.nextRoad || '';
+        turn.text(road, 96, 82, 16, [255, 255, 255], 180);
+        laneRow(turn, state.lanes);
     }
 
     var etaTime = state && state.state === 'navigating' ? timeText(state, now || Date.now()) : '';
     var remainTime = state && state.remainingTimeS !== null ? Math.ceil(state.remainingTimeS / 60) + ' min' : '';
     var remainDistance = state ? distanceText(state.remainingDistanceM) : '';
-    var etaText = [etaTime ? 'ETA ' + etaTime : '', remainTime, remainDistance].filter(Boolean).join(' · ');
-    var hasEta = !!etaText;
+    var rows = [];
+    if (remainDistance) rows.push(['剩余路程', remainDistance]);
+    if (remainTime) rows.push(['剩余时间', remainTime.replace(' min', ' 分钟')]);
+    if (etaTime) rows.push(['预计到达', etaTime]);
+    var hasEta = rows.length > 0;
     if (hasEta) {
-        eta.text(etaText, 18, 13, 26, [255, 255, 255], ETA_W - 36);
+        rows.forEach(function(row, i) {
+            var y = 8 + i * 19;
+            eta.text(row[0], 18, y, 16, [180, 190, 200], 170);
+            eta.text(row[1], 188, y, 18, [255, 255, 255], ETA_W - 206);
+        });
     }
     return { turn: turn.pixels, eta: eta.pixels, showTurn: hasTurn, showEta: hasEta };
 }

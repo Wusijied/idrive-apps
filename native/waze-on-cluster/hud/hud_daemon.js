@@ -170,6 +170,12 @@ function HudEngine(options) {
     this.hudWidthPct = null;
     this.hudOffsetX = null;
     this.hudOffsetY = null;
+    this.hudTurnOffsetX = 0;
+    this.hudTurnOffsetY = 0;
+    this.hudEtaOffsetX = 0;
+    this.hudEtaOffsetY = 0;
+    this.hudTurnScalePct = 100;
+    this.hudEtaScalePct = 100;
     this.hudFontPct = null;
     this.hudStyle = null;
     this.state = 'off';
@@ -277,6 +283,8 @@ HudEngine.prototype.status = function() {
         hud_offset_y: this.hudOffsetY,
         hud_simple_font_pct: this.hudFontPct,
         hud_simple_style: this.hudStyle,
+        hud_turn_scale_pct: this.hudTurnScalePct,
+        hud_eta_scale_pct: this.hudEtaScalePct,
         native_guidance: !!(this.nativeGuidance && this.nativeGuidance.available && this.nativeVerified),
         native_needs_lanes: false,
         validation: this.validation ? [this.validation.index + 1, scenarios.length] : null
@@ -318,6 +326,8 @@ HudEngine.prototype.settings = function(settings) {
     var prevLayout = [this.hudWidthPct, this.hudOffsetX, this.hudOffsetY].join(',');
     var prevFont = this.hudFontPct;
     var prevStyle = this.hudStyle;
+    var prevSimplePromptPositions = [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
+        this.hudTurnScalePct, this.hudEtaScalePct].join(',');
     this.clusterPromptsEnabled = !!settings && (settings.cluster === 1 || settings.cluster === true);
     this.hudPromptsEnabled = !!settings && settings.hud === 1 && settings.hud_simple !== 1;
     this.clusterTurnOffsetX = settings && Number.isInteger(settings.cluster_turn_offset_x) ? settings.cluster_turn_offset_x : 0;
@@ -328,6 +338,8 @@ HudEngine.prototype.settings = function(settings) {
     this.hudTurnOffsetY = settings && Number.isInteger(settings.hud_turn_offset_y) ? settings.hud_turn_offset_y : 0;
     this.hudEtaOffsetX = settings && Number.isInteger(settings.hud_eta_offset_x) ? settings.hud_eta_offset_x : 0;
     this.hudEtaOffsetY = settings && Number.isInteger(settings.hud_eta_offset_y) ? settings.hud_eta_offset_y : 0;
+    this.hudTurnScalePct = settings && Number.isInteger(settings.hud_turn_scale_pct) ? settings.hud_turn_scale_pct : 100;
+    this.hudEtaScalePct = settings && Number.isInteger(settings.hud_eta_scale_pct) ? settings.hud_eta_scale_pct : 100;
     if ((prevClusterPrompts && !this.clusterPromptsEnabled) || (prevHudPrompts && !this.hudPromptsEnabled)) {
         if (!this.clusterPromptsEnabled && !this.hudPromptsEnabled) this.closePanelPrompts();
     }
@@ -354,7 +366,9 @@ HudEngine.prototype.settings = function(settings) {
         this.state = enabled ? 'waiting' : 'off';
         this.reason = '';
         this._changed();
-    } else if (prevSupport !== this.supported || prevKeepShown !== this.keepShown || prevLayout !== nextLayout || prevFont !== this.hudFontPct || prevStyle !== this.hudStyle) {
+    } else if (prevSupport !== this.supported || prevKeepShown !== this.keepShown || prevLayout !== nextLayout || prevFont !== this.hudFontPct || prevStyle !== this.hudStyle ||
+        (prevSimplePromptPositions !== [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
+            this.hudTurnScalePct, this.hudEtaScalePct].join(','))) {
         if (this.output && prevKeepShown !== this.keepShown) this.output.setKeepShown(this.keepShown === true);
         if (this.output && prevLayout !== nextLayout && typeof this.output.setLayout === 'function') this.output.setLayout(this.layout());
         if ((prevFont !== this.hudFontPct || prevStyle !== this.hudStyle) && this.lastState && this.frame) this.draw(this.lastState, this.lastLabel);
@@ -483,14 +497,18 @@ HudEngine.prototype.stopValidation = function() {
 HudEngine.prototype.draw = function(state, label) {
     this.updatePanelPrompts(state);
     if (!this.enabled || this.suspended) return;
-    var key = JSON.stringify([state, label, this.hudFontPct, this.hudStyle]);
+    var key = JSON.stringify([state, label, this.hudFontPct, this.hudStyle,
+        this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudEtaOffsetX, this.hudEtaOffsetY,
+        this.hudTurnScalePct, this.hudEtaScalePct]);
     if (this.drawKey === key) return;
     try {
         if (!this.font) {
             this.log.info('loading HUD font data');
             this.font = this.fontLoader();
         }
-        var pixels = renderer.render(state, this.font, label, this.hudFontPct, this.hudStyle);
+        var pixels = renderer.render(state, this.font, label, this.hudFontPct, this.hudStyle,
+            [this.hudTurnOffsetX, this.hudTurnOffsetY, this.hudTurnScalePct],
+            [this.hudEtaOffsetX, this.hudEtaOffsetY, this.hudEtaScalePct]);
         var frame = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
         var changed = !this.frame || !this.frame.equals(frame);
         this.drawKey = key;
