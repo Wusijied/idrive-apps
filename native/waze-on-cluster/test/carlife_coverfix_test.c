@@ -186,21 +186,34 @@ int main(void) {
     unsigned char vbuf[256];
 
     /* Default off: with WOC_CARLIFE_VIDEO unset and flag file absent, the tee
-     * writes nothing, not even on an IDR. */
+     * writes nothing, even on SPS/PPS/IDR, but STILL caches SPS/PPS so a later
+     * live toggle ON immediately produces a self-contained stream. */
     char flag_path[256];
     snprintf(flag_path, sizeof(flag_path), "%s/carlife-video", dir);
     unlink(flag_path);
     assert(setenv("WOC_CARLIFE_VIDEO_FLAG", flag_path, 1) == 0);
     assert(unsetenv("WOC_CARLIFE_VIDEO") == 0);
     carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_sps_pps, sizeof(pkt_sps_pps)) == 0);
     assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
     assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 
-    /* Live toggle ON via flag file (no env override): IDR passes through. */
+    /* Live toggle ON via flag file (without clearing cached params): bare IDR
+     * prepends the SPS+PPS that arrived while toggled OFF. */
     write_file(flag_path, "1\n", 2);
-    carlife_video_tee_reset(1);
+    carlife_video_tee_reset(0);
     assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 1);
-    assert(read(rfd, vbuf, sizeof(vbuf)) == (ssize_t)sizeof(pkt_idr));
+    ssize_t vr_live = read(rfd, vbuf, sizeof(vbuf));
+    assert(vr_live == (ssize_t)(sizeof(pkt_sps_pps) + sizeof(pkt_idr)));
+    assert(memcmp(vbuf, pkt_sps_pps, sizeof(pkt_sps_pps)) == 0);
+    assert(memcmp(vbuf + sizeof(pkt_sps_pps), pkt_idr, sizeof(pkt_idr)) == 0);
+
+    /* Bare IDR with NO cached SPS/PPS must NOT be written (prevents corrupting
+     * an active CarPlay 1088x480 decoder with SPS-less 1920x720 IDRs). */
+    carlife_video_tee_reset(1);
+    assert(carlife_video_tee_push(pkt_idr, sizeof(pkt_idr)) == 0);
+    assert(read(rfd, vbuf, sizeof(vbuf)) < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
     /* Live toggle OFF by removing flag file: next push stops and closes FIFO. */
     unlink(flag_path);
     carlife_video_tee_reset(1);

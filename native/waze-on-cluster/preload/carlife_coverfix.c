@@ -501,17 +501,25 @@ static int carlife_video_tee_push(const void *data, unsigned int len)
 #endif
 {
     if (!data || len == 0 || len > MAX_VIDEO_PKT) return 0;
+
+    const unsigned char *buf = (const unsigned char *)data;
     if (!video_tee_enabled()) {
-        /* If the user just toggled video off, close the FIFO immediately so
-         * waze-on-cluster drops the stream and restores the stock cluster. */
-        if (g_fifo_fd >= 0 && spin_trylock(&g_video_lock)) {
-            video_tee_close_locked(0);
+        /* CarLife typically sends SPS/PPS only when the video channel starts,
+         * before the user toggles cluster projection on. Always cache leading
+         * SPS(7)/PPS(8) NALs (scanning at most 1024 bytes) even while disabled,
+         * and close any open FIFO immediately when toggled off. */
+        if (spin_trylock(&g_video_lock)) {
+            if (g_fifo_fd >= 0) video_tee_close_locked(0);
+            if (buf[0] == 0) {
+                int hs = 0, hp = 0, hi = 0;
+                size_t scan_len = (size_t)len < 1024u ? (size_t)len : 1024u;
+                scan_h264_nals(buf, scan_len, &hs, &hp, &hi);
+            }
             spin_unlock(&g_video_lock);
         }
         return 0;
     }
 
-    const unsigned char *buf = (const unsigned char *)data;
     int wrote = 0;
 
     if (!spin_trylock(&g_video_lock)) return 0; /* busy: drop this frame */
@@ -535,7 +543,10 @@ static int carlife_video_tee_push(const void *data, unsigned int len)
     }
 
     if (!g_video_synced) {
-        if (!has_idr) {
+        /* Never push an IDR without both SPS and PPS: feeding bare 1920x720
+         * CarLife IDRs into a decoder configured for CarPlay's 1088x480 SPS
+         * produces garbled pink/green macroblocks on the cluster. */
+        if (!has_idr || (!has_sps && g_sps_len == 0) || (!has_pps && g_pps_len == 0)) {
             spin_unlock(&g_video_lock);
             return 0;
         }
