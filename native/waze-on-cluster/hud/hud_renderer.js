@@ -225,15 +225,26 @@
         }
         return rows;
     }
-    function drawTripRows(s, state, x, y, width, fs) {
+    function drawTripRows(s, state, x, y, width, fs, compact) {
         var rows = tripRows(state);
-        var labelSize = safeFont(15 * fs), valueSize = safeFont(17 * fs);
+        var count = Math.min(rows.length, 3);
+        var step = compact ? 12 : 16;
+        var maxBottom = 200;
+        var baseLabel = compact ? 12 : 15;
+        var baseValue = compact ? 13 : 17;
+        if (count > 0 && y + (count - 1) * step + baseValue * fs > maxBottom) {
+            var avail = Math.max(24, maxBottom - y);
+            step = count > 1 ? Math.floor((avail - baseValue) / (count - 1)) : step;
+        }
+        var maxFontScale = count > 0 ? Math.min(fs, (maxBottom - y - (count - 1) * step) / baseValue) : fs;
+        var rowFs = Math.max(0.8, maxFontScale);
+        var labelSize = safeFont(baseLabel * rowFs), valueSize = safeFont(baseValue * rowFs);
         var labelWidth = rows.reduce(function(max, row) {
             return Math.max(max, s.measure(row[0], labelSize));
         }, 0);
-        var valueOffset = (labelWidth + safeW(8 * fs)) / SAFE_SCALE_X;
+        var valueOffset = (labelWidth + safeW(8 * rowFs)) / SAFE_SCALE_X;
         rows.slice(0, 3).forEach(function(row, i) {
-            var rowY = y + i * 16;
+            var rowY = y + i * step;
             var remainingWidth = Math.max(0, width - valueOffset);
             s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(valueOffset), true);
             s.text(row[1], safeX(x + valueOffset), safeY(rowY), valueSize, WHITE, safeW(remainingWidth), true);
@@ -801,7 +812,7 @@
             rect(safeX(8), safeY(158), safeW(438), safeH(1), 0, [42, 46, 52], 1);
         }
         if (state.currentRoad) text(state.currentRoad, safeX(8), safeY(170), safeFont(19 * fs), [152, 160, 170], safeW(215));
-        drawTripRows(s, state, 230, 166, 216, fs);
+        drawTripRows(s, state, 230, 161, 216, fs, true);
         return s.pixels;
     }
     // 方案 D（合并优化版）。设计稿 906×400 @2x 正好是 453×200 安全区，坐标按设计稿除以 2。
@@ -908,7 +919,7 @@
             var p = 1 - Math.min(1, state.distanceM / state.initialDistanceM);
             if (p > 0) rect(safeX(14), safeY(157.5), safeW(425 * p), safeH(5), safeH(2.5), WHITE);
         }
-        drawTripRows(s, state, 223, 160, 216, fs);
+        drawTripRows(s, state, 223, 161, 216, fs, true);
         if (state.currentRoad) {
             var crSize = safeFont(19 * fs);
             var cr = s.fitText(state.currentRoad, crSize, safeW(193));
