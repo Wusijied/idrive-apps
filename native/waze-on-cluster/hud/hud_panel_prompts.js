@@ -39,7 +39,7 @@ Surface.prototype.measure = function(text, size) {
         return width + (glyph ? glyph.advance : 64) * size / 64;
     }, 0);
 };
-Surface.prototype.text = function(text, x, y, size, color, maxWidth) {
+Surface.prototype.text = function(text, x, y, size, color, maxWidth, bold) {
     text = String(text || '');
     if (maxWidth && this.measure(text, size) > maxWidth) {
         var chars = Array.from(text);
@@ -56,8 +56,15 @@ Surface.prototype.text = function(text, x, y, size, color, maxWidth) {
             for (var px = Math.floor(left); px < Math.ceil(left + glyph.w * pxScale); px++) {
                 var sx = Math.floor((px + 0.5 - left) / pxScale);
                 var sy = Math.floor((py + 0.5 - top) / pxScale);
-                if (sx >= 0 && sy >= 0 && sx < glyph.w && sy < glyph.h)
-                    self.pixel(px, py, color, glyph.pixels[sy * glyph.w + sx] / 255);
+                if (sx >= 0 && sy >= 0 && sx < glyph.w && sy < glyph.h) {
+                    var alpha = glyph.pixels[sy * glyph.w + sx];
+                    if (bold) alpha = Math.max(alpha,
+                        sx > 0 ? glyph.pixels[sy * glyph.w + sx - 1] : 0,
+                        sx + 1 < glyph.w ? glyph.pixels[sy * glyph.w + sx + 1] : 0,
+                        sy > 0 ? glyph.pixels[(sy - 1) * glyph.w + sx] : 0,
+                        sy + 1 < glyph.h ? glyph.pixels[(sy + 1) * glyph.w + sx] : 0);
+                    self.pixel(px, py, color, alpha / 255);
+                }
             }
         }
         x += glyph.advance * scale;
@@ -186,18 +193,18 @@ function render(state, font, now) {
     var remainTime = state && state.remainingTimeS !== null ? Math.ceil(state.remainingTimeS / 60) + ' min' : '';
     var remainDistance = state ? remainingKmText(state.remainingDistanceM) : '';
     var rows = [];
-    if (remainDistance) rows.push(['剩余公里', remainDistance]);
-    if (remainTime) rows.push(['剩余时间', remainTime.replace(' min', ' 分钟')]);
     if (etaTime) rows.push(['预计到达', etaTime]);
+    if (remainTime) rows.push(['剩余时间', remainTime.replace(' min', ' 分钟')]);
+    if (remainDistance) rows.push(['剩余公里', remainDistance]);
     var hasEta = rows.length > 0;
     if (hasEta) {
         var valueX = rows.reduce(function(x, row) {
             return Math.max(x, 18 + eta.measure(row[0], 16) + 12);
         }, 18);
         rows.forEach(function(row, i) {
-            var y = 7 + i * 14;
-            eta.text(row[0], 18, y, 16, [180, 190, 200], valueX - 18);
-            eta.text(row[1], valueX, y, 18, [255, 255, 255], ETA_W - valueX - 18);
+            var y = 7 + i * 16;
+            eta.text(row[0], 18, y, 16, [180, 190, 200], valueX - 18, true);
+            eta.text(row[1], valueX, y, 18, [255, 255, 255], ETA_W - valueX - 18, true);
         });
     }
     return { turn: turn.pixels, eta: eta.pixels, showTurn: hasTurn, showEta: hasEta };

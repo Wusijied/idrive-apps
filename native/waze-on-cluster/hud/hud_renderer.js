@@ -212,16 +212,17 @@
     }
     function tripRows(state) {
         var rows = [];
-        if (state.remainingDistanceM !== null) {
-            var d = nav.distance(state.remainingDistanceM);
-            rows.push(['剩余路程', d.value + (d.unit ? ' ' + d.unit : '')]);
-        }
-        if (state.remainingTimeS !== null) rows.push(['剩余时间', Math.ceil(state.remainingTimeS / 60) + ' 分钟']);
-        else if (state.arrivalUnix !== null && !state.arrivalClock) {
+        var arrival = state.arrivalClock;
+        if (!arrival && state.arrivalUnix !== null) {
             var dt = new Date((state.arrivalUnix + 8 * 3600) * 1000);
-            rows.push(['预计到达', ('0' + dt.getUTCHours()).slice(-2) + ':' + ('0' + dt.getUTCMinutes()).slice(-2)]);
+            arrival = ('0' + dt.getUTCHours()).slice(-2) + ':' + ('0' + dt.getUTCMinutes()).slice(-2);
         }
-        if (state.arrivalClock) rows.push(['预计到达', state.arrivalClock]);
+        if (arrival) rows.push(['预计到达', arrival]);
+        if (state.remainingTimeS !== null) rows.push(['剩余时间', Math.ceil(state.remainingTimeS / 60) + ' 分钟']);
+        if (state.remainingDistanceM !== null) {
+            var km = state.remainingDistanceM / 1000;
+            rows.push(['剩余公里', (km < 1 ? km.toFixed(2) : km.toFixed(1)) + ' km']);
+        }
         return rows;
     }
     function drawTripRows(s, state, x, y, width, fs) {
@@ -232,10 +233,10 @@
         }, 0);
         var valueOffset = (labelWidth + safeW(8 * fs)) / SAFE_SCALE_X;
         rows.slice(0, 3).forEach(function(row, i) {
-            var rowY = y + i * 14;
+            var rowY = y + i * 16;
             var remainingWidth = Math.max(0, width - valueOffset);
-            s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(valueOffset));
-            s.text(row[1], safeX(x + valueOffset), safeY(rowY), valueSize, WHITE, safeW(remainingWidth));
+            s.text(row[0], safeX(x), safeY(rowY), labelSize, [170, 178, 188], safeW(valueOffset), true);
+            s.text(row[1], safeX(x + valueOffset), safeY(rowY), valueSize, WHITE, safeW(remainingWidth), true);
         });
     }
     // Pencil「453×200 安全区」映射到默认 454×272（y=104）HUD 图层，1.76× 超采样并支持实时缩放与位移。
@@ -999,7 +1000,7 @@
     function strings(state) {
         // 字体在浏览器中按需准备。数字和固定状态文案也包含在内。
         return [state.currentRoad || '', state.nextRoad || '', state.instruction || '', state.exitLabel || '',
-            trip(nav.snapshot(state)).join(' '), '剩余路程剩余时间预计到达分分钟公里0123456789.—mk正在重新规划路线已到达目的地'];
+            trip(nav.snapshot(state)).join(' '), '剩余公里剩余时间预计到达分分钟公里0123456789.—mk正在重新规划路线已到达目的地'];
     }
     // 单独画一个箭头，供验收测试和预览使用：size×size 的 64×64 视图放在左上角。
     function renderArrow(key, lit, size, on, bg) {
